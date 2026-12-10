@@ -1,6 +1,13 @@
 import type { ChatDelta } from './core.js';
 
+export interface ChunkMeta {
+  id?: string;
+  created?: number;
+}
+
 interface Chunk {
+  id?: string;
+  created?: number;
   choices?: Array<{
     delta?: { content?: string | null; tool_calls?: unknown[] };
     message?: { content?: string | null; tool_calls?: unknown[] };
@@ -56,17 +63,41 @@ function parse<T>(data: string): T | undefined {
   }
 }
 
-/** Reads an OpenAI chat response (SSE or plain JSON) as deltas. Empty deltas are skipped. */
-export async function* readDeltas(res: Response): AsyncGenerator<ChatDelta> {
+/**
+ * Reads an OpenAI chat response (SSE or plain JSON) as deltas. Empty deltas are skipped.
+ * When `onMeta` is provided, it is called once with the response's `id` and `created` before any delta is yielded.
+ */
+export async function* readDeltas(
+  res: Response,
+  opts: { onMeta?: (meta: ChunkMeta) => void } = {},
+): AsyncGenerator<ChatDelta> {
   if (!isSse(res)) {
-    const delta = toDelta((await res.json()) as Chunk);
+    const chunk = (await res.json()) as Chunk;
+    opts.onMeta?.({
+      ...(typeof chunk.id === 'string' && { id: chunk.id }),
+      ...(typeof chunk.created === 'number' && { created: chunk.created }),
+    });
+    const delta = toDelta(chunk);
     if (delta) yield delta;
     return;
   }
+  let metaSent = false;
   for await (const data of readSseData(res)) {
     const chunk = parse<Chunk>(data);
-    const delta = chunk && toDelta(chunk);
-    if (delta) yield delta;
+    if (!chunk) continue;
+    if (!metaSent && (typeof chunk.id === 'string' || typeof chunk.created === 'number')) {
+      metaSent = true;
+      opts.onMeta?.({
+        ...(typeof chunk.id === 'string' && { id: chunk.id }),
+        ...(typeof chunk.created === 'number' && { created: chunk.created }),
+      });
+    }
+    const delta = toDelta(chunk);
+    if (delta) {
+      // Freshness is judged before the first delta only; later ids never abort a started answer.
+      metaSent = true;
+      yield delta;
+    }
   }
 }
 

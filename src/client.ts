@@ -4,18 +4,32 @@ import {
   type ChatDelta,
   type ChatMessage,
   type ContentPart,
+  DEFAULT_RETRIES,
+  isRetryableError,
+  isStaleCreated,
   OzAiError,
   ProviderError,
+  SeenIds,
+  StaleReplyError,
   TTFB_MS,
   tripFor,
   withTtfb,
 } from './core.js';
+import { ollamaBaseUrl, probeOllama } from './models.js';
 import {
   ANTHROPIC_URL,
   ANTHROPIC_VERSION,
   BYOK_IDS,
   type ByokId,
   DEFAULT_ORDER,
+  G4F_COMMUNITY_URL,
+  G4F_EXPLICIT_MODEL,
+  G4F_GROQ_URL,
+  G4F_NVIDIA_URL,
+  G4F_URL,
+  GREXLABS_KEY,
+  GREXLABS_URL,
+  groupMembers,
   HORDE_ANON_KEY,
   HORDE_URL,
   isByokId,
@@ -27,7 +41,7 @@ import {
   providerInfo,
   WEBLLM_DEFAULT_MODEL,
 } from './providers.js';
-import { readAnthropic, readDeltas, readText } from './sse.js';
+import { type ChunkMeta, readAnthropic, readDeltas, readText } from './sse.js';
 
 /** Show this near every AI input. */
 export const AI_THIRD_PARTY_NOTICE =
@@ -36,17 +50,22 @@ export const AI_THIRD_PARTY_NOTICE =
 /** Added as a system instruction to every request unless `english: false`. */
 export const ENGLISH_INSTRUCTION = 'Always answer in English, even when the question is in another language.';
 
-/** `local` keeps the prompt on the device: only on-device tiers (Chrome built-in AI, WebLLM) may answer. */
-export type Privacy = 'any' | 'local';
+/**
+ * Privacy floor for a request:
+ * - `any`: every enabled tier may answer.
+ * - `no-log`: skips tiers that may log prompts (gpt4free, GrexLabs, AI Horde). Use for personal-data features that still allow cloud BYOK or Pollinations.
+ * - `local`: keeps the prompt on this device or computer (Chrome built-in AI, WebLLM, Ollama).
+ */
+export type Privacy = 'any' | 'no-log' | 'local';
 
 export interface ChatRequest {
   messages: ChatMessage[];
   /** OpenAI `tools`. Tiers without tool support (Chrome, WebLLM, Anthropic) are skipped when tools are set. */
   tools?: unknown[];
   signal?: AbortSignal;
-  /** Default true. */
+  /** Default true. Note: gpt4free `auto` always streams to avoid g4f.space's non-stream cache. */
   stream?: boolean;
-  /** The privacy floor for this feature. Use `local` for personal data. Default `any`. */
+  /** The privacy floor for this feature. Use `local` or `no-log` for personal data. Default `any`. */
   privacy?: Privacy;
   /** Overrides the client's `english` option for this request. */
   english?: boolean;
@@ -104,10 +123,16 @@ export interface ChainConfig {
   enabled?: Partial<Record<ProviderId, boolean>>;
   /** The user's own keys. A BYOK provider without a key is left out of the chain. */
   keys?: Partial<Record<ByokId, string>>;
-  /** Model per provider. Without an entry the provider's `defaultModel` is used. */
+  /** Model per provider. Without an entry (or `'auto'` where a default exists) the provider's `defaultModel` is used. */
   models?: Partial<Record<ProviderId, string>>;
   /** Base URL of the custom OpenAI-compatible endpoint, for example `https://api.example.com/v1`. */
   customUrl?: string;
+  /** Base URL of the user's local Ollama server, default `http://localhost:11434`. */
+  ollamaUrl?: string;
+  /** Per-provider first-byte timeout in ms. Without an entry the provider's default (or 15 s) applies. */
+  timeouts?: Partial<Record<ProviderId, number>>;
+  /** Per-provider retry count on transient errors (timeout, network, 5xx). Default 1. */
+  retries?: Partial<Record<ProviderId, number>>;
 }
 
 export interface AiClientOptions extends ChainConfig {
@@ -115,23 +140,27 @@ export interface AiClientOptions extends ChainConfig {
   webLLM?: () => Promise<WebLLMModule>;
   /** Add `ENGLISH_INSTRUCTION` to every request. Default true. */
   english?: boolean;
+  /** Default retries per tier when `retries[id]` is not set. Default `DEFAULT_RETRIES` (1). */
+  defaultRetries?: number;
   /** Called each time the chain starts trying a provider. */
   onProviderChange?: (provider: ProviderId) => void;
   /** Called once per finished answer, with the provider that gave it. Use it for local usage counts. */
   onAnswer?: (provider: ProviderId) => void;
   /** Where day-skip flags live. Defaults to `sessionStorage`; `null` keeps them in memory only. */
   storage?: Storage | null;
+  /** Clock for breaker and stale-reply checks (tests). Defaults to `Date.now`. */
+  now?: () => number;
   fetch?: typeof fetch;
 }
 
 interface Tier {
   name: ProviderId;
-  /** false = no first-byte limit (sign-in or model load can take minutes). */
+  /** false = no first-byte limit unless the user set one (sign-in or model load can take minutes). */
   ttfb?: false;
   run(req: ChatRequest, signal: AbortSignal): AsyncIterable<ChatDelta>;
 }
 
-/** A tier that cannot run here. Recorded, but the breaker is not tripped. */
+/** A tier that cannot run here. Recorded, but the breaker is not tripped and it is not retried. */
 class Skip extends Error {}
 
 const textOf = (c: string | ContentPart[] | null): string =>
@@ -174,6 +203,14 @@ export function isEnabled(id: ProviderId, enabled: ChainConfig['enabled']): bool
   return enabled?.[id] ?? !providerInfo(id).optIn;
 }
 
+/** Whether a provider satisfies the requested privacy floor. */
+export function allowsPrivacy(id: ProviderId, privacy: Privacy = 'any'): boolean {
+  const info = providerInfo(id);
+  if (privacy === 'local') return Boolean(info.local);
+  if (privacy === 'no-log') return !info.mayLog;
+  return true;
+}
+
 /** The chat completions URL for a custom base URL. A URL that already ends in `/chat/completions` is kept. */
 export function customChatUrl(base: string): string {
   const trimmed = base.trim().replace(/\/+$/, '');
@@ -185,11 +222,12 @@ async function* post(
   url: string,
   req: ChatRequest,
   signal: AbortSignal,
-  extra: { model?: string; key?: string } = {},
+  extra: { model?: string; key?: string; stream?: boolean; onMeta?: (meta: ChunkMeta) => void } = {},
 ): AsyncGenerator<ChatDelta> {
+  const stream = extra.stream ?? req.stream ?? true;
   const body = {
     messages: req.messages,
-    stream: req.stream ?? true,
+    stream,
     ...(extra.model && { model: extra.model }),
     ...(req.tools && { tools: req.tools }),
   };
@@ -203,7 +241,7 @@ async function* post(
     const text = await res.text().catch(() => '');
     throw new ProviderError(res.status, `HTTP ${res.status}`, res.headers.get('retry-after'), text.slice(0, 500));
   }
-  yield* readDeltas(res);
+  yield* readDeltas(res, { onMeta: extra.onMeta });
 }
 
 /** Builds the Anthropic Messages API body from OpenAI messages. System messages become `system`. */
@@ -276,11 +314,19 @@ export class ChatStream implements AsyncIterable<ChatDelta> {
   }
 }
 
+interface FailoverControl {
+  timeoutFor(provider: ProviderId, tier: Tier): number;
+  retriesFor(provider: ProviderId): number;
+  now: () => number;
+  onChange?: (provider: ProviderId) => void;
+  onAnswer?: (provider: ProviderId) => void;
+}
+
 async function* failover(
   tiers: Tier[],
   req: ChatRequest,
   breaker: Breaker,
-  hooks: { onChange?: (provider: ProviderId) => void; onAnswer?: (provider: ProviderId) => void },
+  ctrl: FailoverControl,
 ): AsyncGenerator<ChatDelta & { provider: ProviderId }> {
   const attempts: Attempt[] = [];
   const outer = req.signal;
@@ -291,49 +337,67 @@ async function* failover(
       continue;
     }
     outer?.throwIfAborted();
-    hooks.onChange?.(provider);
-    const ctl = new AbortController();
-    const stop = () => ctl.abort(outer?.reason);
-    outer?.addEventListener('abort', stop, { once: true });
-    const it = tier.run(req, ctl.signal)[Symbol.asyncIterator]();
-    try {
-      let first: IteratorResult<ChatDelta>;
+    ctrl.onChange?.(provider);
+    const maxTries = 1 + ctrl.retriesFor(provider);
+    const timeoutMs = ctrl.timeoutFor(provider, tier);
+    for (let tryIndex = 0; tryIndex < maxTries; tryIndex++) {
+      outer?.throwIfAborted();
+      const ctl = new AbortController();
+      const stop = () => ctl.abort(outer?.reason);
+      outer?.addEventListener('abort', stop, { once: true });
+      const it = tier.run(req, ctl.signal)[Symbol.asyncIterator]();
       try {
-        first = await withTtfb(it.next(), ctl, tier.ttfb === false ? 0 : TTFB_MS);
-      } catch (err) {
-        if (outer?.aborted) throw outer.reason;
-        const status = err instanceof ProviderError ? err.status : undefined;
-        attempts.push({ provider, status, reason: err instanceof Error ? err.message : String(err) });
-        if (err instanceof ProviderError && err.status > 0)
-          breaker.trip(provider, tripFor(err.status, err.retryAfter, Date.now()));
-        continue;
+        let first: IteratorResult<ChatDelta>;
+        try {
+          first = await withTtfb(it.next(), ctl, timeoutMs);
+        } catch (err) {
+          if (outer?.aborted) throw outer.reason;
+          const status = err instanceof ProviderError ? err.status : undefined;
+          attempts.push({ provider, status, reason: err instanceof Error ? err.message : String(err) });
+          if (err instanceof Skip || err instanceof StaleReplyError) break;
+          if (err instanceof ProviderError && err.status > 0 && err.status < 500) {
+            const trip = tripFor(err.status, err.retryAfter, ctrl.now());
+            // A 402 (no credits) is an account state shared by every tier on the same host (gpt4free).
+            const targets = err.status === 402 ? groupMembers(provider) : [provider];
+            for (const t of targets) breaker.trip(t, trip);
+            break;
+          }
+          if (isRetryableError(err) && tryIndex + 1 < maxTries) continue;
+          break;
+        }
+        if (first.done) {
+          attempts.push({ provider, reason: 'empty answer' });
+          if (tryIndex + 1 < maxTries) continue;
+          break;
+        }
+        try {
+          yield { ...first.value, provider };
+          for (let r = await it.next(); !r.done; r = await it.next()) yield { ...r.value, provider };
+        } catch (err) {
+          if (outer?.aborted) throw outer.reason;
+          throw new OzAiError(`${provider} failed after its answer started`, {
+            provider,
+            partial: true,
+            attempts,
+            cause: err,
+          });
+        }
+        ctrl.onAnswer?.(provider);
+        return;
+      } finally {
+        outer?.removeEventListener('abort', stop);
+        ctl.abort();
+        void it.return?.(undefined)?.catch(() => undefined);
       }
-      if (first.done) {
-        attempts.push({ provider, reason: 'empty answer' });
-        continue;
-      }
-      try {
-        yield { ...first.value, provider };
-        for (let r = await it.next(); !r.done; r = await it.next()) yield { ...r.value, provider };
-      } catch (err) {
-        if (outer?.aborted) throw outer.reason;
-        throw new OzAiError(`${provider} failed after its answer started`, {
-          provider,
-          partial: true,
-          attempts,
-          cause: err,
-        });
-      }
-      hooks.onAnswer?.(provider);
-      return;
-    } finally {
-      outer?.removeEventListener('abort', stop);
-      ctl.abort();
-      void it.return?.(undefined)?.catch(() => undefined);
     }
   }
-  const local = req.privacy === 'local' ? ' that run on this device' : '';
-  throw new OzAiError(`All AI providers${local} failed`, { attempts });
+  const suffix =
+    req.privacy === 'local'
+      ? ' that run on this device'
+      : req.privacy === 'no-log'
+        ? ' that meet the privacy level'
+        : '';
+  throw new OzAiError(`All AI providers${suffix} failed`, { attempts });
 }
 
 export interface AiClient {
@@ -354,22 +418,43 @@ function defaultStorage(): Storage | undefined {
   }
 }
 
+function clampRetries(value: number | undefined, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(5, Math.max(0, Math.floor(value)));
+}
+
 export function createAiClient(opts: AiClientOptions = {}): AiClient {
   const f = opts.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const now = opts.now ?? Date.now;
   const g = globalThis as typeof globalThis & Globals;
-  const breaker = new Breaker({ storage: opts.storage === null ? undefined : (opts.storage ?? defaultStorage()) });
+  const breaker = new Breaker({
+    now,
+    storage: opts.storage === null ? undefined : (opts.storage ?? defaultStorage()),
+  });
+  const seenIds = new SeenIds(64);
+  const defaultRetries = clampRetries(opts.defaultRetries, DEFAULT_RETRIES);
   let config: ChainConfig = {
     order: opts.order,
     enabled: opts.enabled,
     keys: opts.keys,
     models: opts.models,
     customUrl: opts.customUrl,
+    ollamaUrl: opts.ollamaUrl,
+    timeouts: opts.timeouts,
+    retries: opts.retries,
   };
   let hordeModels: Promise<string[]> | undefined;
+  let ollamaModels: Promise<string[]> | undefined;
   let puterLoad: Promise<PuterApi> | undefined;
   const engines = new Map<string, Promise<WebLLMEngine>>();
 
-  const modelFor = (id: ProviderId) => config.models?.[id] || providerInfo(id).defaultModel;
+  const modelFor = (id: ProviderId): string | undefined => {
+    const picked = config.models?.[id]?.trim();
+    const def = providerInfo(id).defaultModel;
+    // Empty or 'auto' falls back to the provider's own default model (which is 'auto' for g4f-auto tiers).
+    if (!picked || (picked === 'auto' && def && def !== 'auto')) return def;
+    return picked;
+  };
   const keyFor = (id: ByokId) => config.keys?.[id]?.trim() || undefined;
 
   const loadHordeModels = () => {
@@ -384,6 +469,19 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
         throw err;
       });
     return hordeModels;
+  };
+
+  const loadOllamaModels = () => {
+    ollamaModels ??= probeOllama(config.ollamaUrl, f, 5_000)
+      .then((res) => {
+        if (!res.ok) throw new ProviderError(0, res.error ?? 'Ollama is not reachable');
+        return res.models;
+      })
+      .catch((err: unknown) => {
+        ollamaModels = undefined;
+        throw err;
+      });
+    return ollamaModels;
   };
 
   const loadPuter = (): Promise<PuterApi> => {
@@ -403,6 +501,42 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
     return puterLoad;
   };
 
+  /** Guarded g4f.space call: never sends non-stream `auto`, rejects stale replies, retries once with stream or explicit model. */
+  const g4fTier = (id: 'g4f' | 'g4f-oss' | 'g4f-nvidia' | 'g4f-groq' | 'g4f-community', baseUrl: string): Tier => ({
+    name: id,
+    async *run(req, signal) {
+      const info = providerInfo(id);
+      const model = modelFor(id) ?? info.defaultModel ?? 'auto';
+      // g4f.space caches non-stream `auto` by normalized prompt; never allow stream:false with `auto`.
+      const initialStream = model === 'auto' ? true : info.nonStream ? false : (req.stream ?? true);
+      const call = async function* (url: string, callModel: string, stream: boolean): AsyncGenerator<ChatDelta> {
+        const started = now();
+        const checkFresh = (meta: ChunkMeta) => {
+          if (isStaleCreated(meta.created, started)) {
+            throw new StaleReplyError('old-created', { responseId: meta.id, created: meta.created });
+          }
+          if (meta.id && seenIds.checkAndAdd(meta.id)) {
+            throw new StaleReplyError('duplicate-id', { responseId: meta.id, created: meta.created });
+          }
+        };
+        yield* post(f, url, req, signal, { model: callModel, stream, onMeta: checkFresh });
+      };
+
+      try {
+        yield* call(`${baseUrl}/chat/completions`, model, initialStream);
+      } catch (err) {
+        if (!(err instanceof StaleReplyError)) throw err;
+        // On a stale reply, retry once: flip non-stream to stream, or switch `auto` to the explicit model on v1.
+        const retryUrl =
+          !initialStream || id === 'g4f' || id === 'g4f-oss' || id === 'g4f-groq'
+            ? `${baseUrl}/chat/completions`
+            : `${G4F_URL}/chat/completions`;
+        const retryModel = !initialStream ? model : G4F_EXPLICIT_MODEL;
+        yield* call(retryUrl, retryModel, true);
+      }
+    },
+  });
+
   const byok = (id: Exclude<ByokId, 'anthropic'>): Tier => ({
     name: id,
     run(req, signal) {
@@ -415,6 +549,11 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
   });
 
   const tiers: Record<ProviderId, Tier> = {
+    g4f: g4fTier('g4f', G4F_URL),
+    'g4f-oss': g4fTier('g4f-oss', G4F_URL),
+    'g4f-nvidia': g4fTier('g4f-nvidia', G4F_NVIDIA_URL),
+    'g4f-groq': g4fTier('g4f-groq', G4F_GROQ_URL),
+    'g4f-community': g4fTier('g4f-community', G4F_COMMUNITY_URL),
     pollinations: {
       name: 'pollinations',
       async *run(req, signal) {
@@ -427,6 +566,15 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
           }
           throw err;
         }
+      },
+    },
+    grexlabs: {
+      name: 'grexlabs',
+      run(req, signal) {
+        return post(f, `${GREXLABS_URL}/chat/completions`, req, signal, {
+          model: modelFor('grexlabs') ?? 'auto:free',
+          key: GREXLABS_KEY,
+        });
       },
     },
     'chrome-ai': {
@@ -511,8 +659,8 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
       name: 'ai-horde',
       async *run(req, signal) {
         const ids = await loadHordeModels();
-        const wanted = config.models?.['ai-horde'];
-        const model = wanted && ids.includes(wanted) ? wanted : pickHordeModel(ids);
+        const wanted = config.models?.['ai-horde']?.trim();
+        const model = wanted && wanted !== 'auto' && ids.includes(wanted) ? wanted : pickHordeModel(ids);
         if (!model) throw new Skip('AI Horde has no text model online');
         yield* post(f, `${HORDE_URL}/chat/completions`, req, signal, { model, key: HORDE_ANON_KEY });
       },
@@ -521,12 +669,26 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
       name: 'llm7',
       run: (req, signal) => post(f, `${LLM7_URL}/chat/completions`, req, signal, { model: modelFor('llm7') }),
     },
+    ollama: {
+      name: 'ollama',
+      async *run(req, signal) {
+        const base = ollamaBaseUrl(config.ollamaUrl);
+        let model = config.models?.ollama?.trim();
+        if (!model || model === 'auto') {
+          const installed = await loadOllamaModels();
+          model = installed[0];
+        }
+        if (!model) throw new Skip('Ollama has no model installed');
+        yield* post(f, `${base}/v1/chat/completions`, req, signal, { model });
+      },
+    },
     puter: {
       name: 'puter',
       ttfb: false,
       async *run(req) {
         const puter = await loadPuter();
-        const model = config.models?.puter;
+        const picked = config.models?.puter?.trim();
+        const model = picked && picked !== 'auto' ? picked : undefined;
         const parts = await puter.ai.chat(req.messages, {
           stream: true,
           ...(model && { model }),
@@ -547,6 +709,15 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
 
   const active = () => normalizeOrder(config.order).filter(canRun);
 
+  const timeoutFor = (id: ProviderId, tier: Tier): number => {
+    const custom = config.timeouts?.[id];
+    if (typeof custom === 'number' && Number.isFinite(custom) && custom > 0) return custom;
+    if (tier.ttfb === false) return 0;
+    return providerInfo(id).timeoutMs ?? TTFB_MS;
+  };
+
+  const retriesFor = (id: ProviderId): number => clampRetries(config.retries?.[id], defaultRetries);
+
   return {
     get providers() {
       return active();
@@ -555,19 +726,20 @@ export function createAiClient(opts: AiClientOptions = {}): AiClient {
       for (const id of BYOK_IDS) {
         if (patch.keys && (patch.keys[id] ?? '') !== (config.keys?.[id] ?? '')) breaker.clear(id);
       }
+      if (patch.ollamaUrl !== undefined && patch.ollamaUrl !== config.ollamaUrl) ollamaModels = undefined;
       config = { ...config, ...patch };
     },
     resetCooldowns: (provider) => breaker.clear(provider),
     chat(req) {
       const english = req.english ?? opts.english ?? true;
       const full: ChatRequest = english ? { ...req, messages: withEnglish(req.messages) } : req;
-      const ids = active().filter((id) => req.privacy !== 'local' || providerInfo(id).local);
+      const ids = active().filter((id) => allowsPrivacy(id, req.privacy));
       return new ChatStream(
         failover(
           ids.map((id) => tiers[id]),
           full,
           breaker,
-          { onChange: opts.onProviderChange, onAnswer: opts.onAnswer },
+          { timeoutFor, retriesFor, now, onChange: opts.onProviderChange, onAnswer: opts.onAnswer },
         ),
       );
     },

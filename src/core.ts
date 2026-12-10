@@ -63,12 +63,35 @@ export class ProviderError extends Error {
   }
 }
 
+/** Thrown before any text is delivered when a public endpoint returns a cached or repeated reply. */
+export class StaleReplyError extends Error {
+  readonly reason: 'old-created' | 'duplicate-id';
+  readonly responseId?: string;
+  readonly created?: number;
+
+  constructor(reason: 'old-created' | 'duplicate-id', opts: { responseId?: string; created?: number } = {}) {
+    super(
+      reason === 'old-created'
+        ? `stale cached reply (created ${opts.created ?? 'unknown'})`
+        : `stale cached reply (duplicate id ${opts.responseId ?? 'unknown'})`,
+    );
+    this.name = 'StaleReplyError';
+    this.reason = reason;
+    this.responseId = opts.responseId;
+    this.created = opts.created;
+  }
+}
+
 /** What to do with a provider after a failure. */
 export type Trip = { kind: 'day' } | { kind: 'cooldown'; ms: number } | { kind: 'next' };
 
 /** No first byte within this time means: try the next provider. */
 export const TTFB_MS = 15_000;
 export const DEFAULT_COOLDOWN_MS = 60_000;
+/** Default retries per tier on transient errors (network, timeout, 5xx) before moving on. */
+export const DEFAULT_RETRIES = 1;
+/** A reply whose `created` timestamp is more than this many seconds older than request start is treated as cached/stale. */
+export const STALE_AGE_SEC = 60;
 
 /** Parses a `Retry-After` value (seconds or an HTTP date). Falls back to 60 s. */
 export function retryAfterMs(value: string | null, now: number): number {
@@ -86,6 +109,61 @@ export function tripFor(status: number, retryAfter: string | null, now: number):
   if (status === 401 || status === 402 || status === 403) return { kind: 'day' };
   if (status === 429) return { kind: 'cooldown', ms: retryAfterMs(retryAfter, now) };
   return { kind: 'next' };
+}
+
+/** Whether a failure is worth retrying on the same tier (timeout, network error, 5xx). */
+export function isRetryableError(err: unknown): boolean {
+  if (err instanceof ProviderError) return err.status === 0 || err.status >= 500;
+  return err instanceof Error;
+}
+
+/** True when an OpenAI `created` timestamp (seconds, or ms if > 1e12) is older than `requestStartMs - maxAgeSec * 1000`. */
+export function isStaleCreated(
+  created: number | undefined,
+  requestStartMs: number,
+  maxAgeSec = STALE_AGE_SEC,
+): boolean {
+  if (created === undefined || !Number.isFinite(created) || created <= 0) return false;
+  const createdMs = created > 1e12 ? created : created * 1000;
+  return createdMs < requestStartMs - maxAgeSec * 1000;
+}
+
+/** Small LRU of seen response ids used to spot cached replies from public endpoints. */
+export class SeenIds {
+  readonly #ids = new Set<string>();
+  readonly #max: number;
+
+  constructor(max = 64) {
+    this.#max = Math.max(1, max);
+  }
+
+  get size(): number {
+    return this.#ids.size;
+  }
+
+  has(id: string): boolean {
+    return this.#ids.has(id);
+  }
+
+  /** Returns true if `id` was already seen; otherwise records it and returns false. */
+  checkAndAdd(id: string): boolean {
+    if (this.#ids.has(id)) {
+      this.#ids.delete(id);
+      this.#ids.add(id);
+      return true;
+    }
+    this.#ids.add(id);
+    while (this.#ids.size > this.#max) {
+      const oldest = this.#ids.values().next().value;
+      if (oldest === undefined) break;
+      this.#ids.delete(oldest);
+    }
+    return false;
+  }
+
+  clear(): void {
+    this.#ids.clear();
+  }
 }
 
 export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);

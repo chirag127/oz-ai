@@ -1,7 +1,7 @@
 {
   "name": "@chirag127/oz-ai",
-  "version": "2.0.0",
-  "description": "Strictly client-side AI chain in the OpenAI format: Pollinations, on-device (Chrome built-in AI, WebLLM, transformers.js, Tesseract.js), then the user's own keys (Gemini, OpenRouter, Groq, Cohere, Anthropic, custom). No server.",
+  "version": "3.0.0",
+  "description": "Strictly client-side AI chain in the OpenAI format: gpt4free (g4f.space, plain fetch), Pollinations, GrexLabs, on-device (Chrome built-in AI, WebLLM, transformers.js, Tesseract.js), then the user's own keys (Gemini, OpenRouter, Groq, Cohere, Anthropic, custom). Opt-in AI Horde, LLM7, local Ollama, hidden Puter. No server.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -31,7 +31,9 @@
     "chrome-ai",
     "webllm",
     "on-device",
-    "oriz"
+    "oriz",
+    "gpt4free",
+    "ollama"
   ],
   "files": [
     "dist",

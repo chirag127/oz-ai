@@ -6,6 +6,36 @@
     "health": "up"
   },
   {
+    "id": "g4f",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "g4f-nvidia",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "g4f-groq",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "g4f-community",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "grexlabs",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
     "id": "ai-horde",
     "preflightCors": true,
     "responseCors": true,

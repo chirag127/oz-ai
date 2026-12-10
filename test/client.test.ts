@@ -22,6 +22,15 @@ const HORDE_MODELS = `${HORDE_URL}/models`;
 const models = () => Response.json({ data: [{ id: 'koboldcpp/gemma-4-12B-it' }, { id: 'koboldcpp/Qwen3-1.7B' }] });
 const messages = [{ role: 'user' as const, content: 'hi' }];
 const g = globalThis as Record<string, unknown>;
+const OFF = {
+  g4f: false,
+  'g4f-oss': false,
+  'g4f-nvidia': false,
+  'g4f-groq': false,
+  'g4f-community': false,
+  grexlabs: false,
+} as const;
+const OLD = { enabled: { ...OFF }, defaultRetries: 0 };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -29,14 +38,35 @@ afterEach(() => {
 });
 
 describe('createAiClient chain order', () => {
-  it('defaults to Pollinations, then on-device; BYOK only with a key; opt-in tiers off', () => {
-    expect(createAiClient({ storage: null }).providers).toEqual(['pollinations', 'chrome-ai']);
+  it('defaults to gpt4free, Pollinations, GrexLabs, then on-device; BYOK only with a key; opt-in tiers off', () => {
+    expect(createAiClient({ storage: null }).providers).toEqual([
+      'g4f',
+      'g4f-oss',
+      'g4f-nvidia',
+      'g4f-groq',
+      'g4f-community',
+      'pollinations',
+      'grexlabs',
+      'chrome-ai',
+    ]);
     const client = createAiClient({
       storage: null,
       webLLM: async () => ({ CreateMLCEngine: vi.fn() }),
       keys: { gemini: 'k1', anthropic: 'k2' },
     });
-    expect(client.providers).toEqual(['pollinations', 'chrome-ai', 'webllm', 'gemini', 'anthropic']);
+    expect(client.providers).toEqual([
+      'g4f',
+      'g4f-oss',
+      'g4f-nvidia',
+      'g4f-groq',
+      'g4f-community',
+      'pollinations',
+      'grexlabs',
+      'chrome-ai',
+      'webllm',
+      'gemini',
+      'anthropic',
+    ]);
   });
 
   it('follows the user order and on/off switches, and opt-in tiers when turned on', () => {
@@ -44,9 +74,9 @@ describe('createAiClient chain order', () => {
       storage: null,
       keys: { groq: 'k' },
       order: ['groq', 'ai-horde', 'pollinations'],
-      enabled: { 'ai-horde': true, 'chrome-ai': false, llm7: true, puter: true },
+      enabled: { ...OFF, 'ai-horde': true, 'chrome-ai': false, llm7: true, ollama: true, puter: true },
     });
-    expect(client.providers).toEqual(['groq', 'ai-horde', 'pollinations', 'llm7', 'puter']);
+    expect(client.providers).toEqual(['groq', 'ai-horde', 'pollinations', 'llm7', 'ollama', 'puter']);
   });
 
   it('needs both a key and a URL for the custom endpoint', () => {
@@ -59,12 +89,12 @@ describe('createAiClient chain order', () => {
   it('normalizeOrder drops unknown ids and appends missing ones', () => {
     const order = normalizeOrder(['groq', 'nope', 'groq', 'pollinations']);
     expect(order.slice(0, 2)).toEqual(['groq', 'pollinations']);
-    expect(order).toHaveLength(12);
+    expect(order).toHaveLength(19);
   });
 
   it('configure() changes the chain at run time', () => {
     const client = createAiClient({ storage: null });
-    client.configure({ keys: { cohere: 'k' }, enabled: { pollinations: false } });
+    client.configure({ keys: { cohere: 'k' }, enabled: { ...OFF, pollinations: false } });
     expect(client.providers).toEqual(['chrome-ai', 'cohere']);
   });
 });
@@ -84,6 +114,7 @@ describe('chat failover', () => {
     const seen: string[] = [];
     const answered: string[] = [];
     const client = createAiClient({
+      ...OLD,
       fetch,
       storage: null,
       onProviderChange: (p) => seen.push(p),
@@ -114,7 +145,7 @@ describe('chat failover', () => {
         },
       ],
     ]);
-    await createAiClient({ fetch, storage: null }).chat({ messages, english: false }).text;
+    await createAiClient({ ...OLD, fetch, storage: null }).chat({ messages, english: false }).text;
     expect(JSON.parse(bodies[0] ?? '{}').messages).toEqual(messages);
   });
 
@@ -130,7 +161,7 @@ describe('chat failover', () => {
         },
       ],
     ]);
-    const client = createAiClient({ fetch, storage: null, keys: { gemini: 'gem-key' } });
+    const client = createAiClient({ ...OLD, fetch, storage: null, keys: { gemini: 'gem-key' } });
     const stream = client.chat({ messages });
     expect(await stream.text).toBe('from gemini');
     expect(stream.provider).toBe('gemini');
@@ -146,7 +177,7 @@ describe('chat failover', () => {
       [POLLINATIONS_URL, () => status(402, {}, '{"error":"FREE_LIMIT: 1 reply every 45 seconds per IP"}')],
       [GROQ, () => sse(['groq'])],
     ]);
-    const client = createAiClient({ fetch, storage: null, keys: { groq: 'k' } });
+    const client = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } });
     expect(await client.chat({ messages }).text).toBe('groq');
     vi.setSystemTime(new Date('2026-12-10T10:00:30Z'));
     await client.chat({ messages }).text;
@@ -163,7 +194,7 @@ describe('chat failover', () => {
       [GEMINI, () => status(401)],
       [GROQ, () => sse(['ok'])],
     ]);
-    const client = createAiClient({ fetch, storage, keys: { gemini: 'bad', groq: 'k' } });
+    const client = createAiClient({ ...OLD, fetch, storage, keys: { gemini: 'bad', groq: 'k' } });
     await client.chat({ messages }).text;
     await client.chat({ messages }).text;
     expect(calls.filter((c) => c === GEMINI)).toHaveLength(1);
@@ -181,7 +212,7 @@ describe('chat failover', () => {
       [POLLINATIONS_URL, () => status(429, { 'retry-after': '120' })],
       [GROQ, () => sse(['ok'])],
     ]);
-    const client = createAiClient({ fetch, storage: null, keys: { groq: 'k' } });
+    const client = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } });
     await client.chat({ messages }).text;
     vi.setSystemTime(new Date('2026-12-10T10:01:59Z'));
     await client.chat({ messages }).text;
@@ -197,7 +228,7 @@ describe('chat failover', () => {
       [POLLINATIONS_URL, hang],
       [GROQ, () => sse(['late but fine'])],
     ]);
-    const stream = createAiClient({ fetch, storage: null, keys: { groq: 'k' } }).chat({ messages });
+    const stream = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } }).chat({ messages });
     const text = stream.text;
     await vi.advanceTimersByTimeAsync(14_999);
     expect(stream.provider).toBeUndefined();
@@ -211,7 +242,7 @@ describe('chat failover', () => {
       [POLLINATIONS_URL, () => brokenSse('half an ans')],
       [GROQ, () => sse(['should not be used'])],
     ]);
-    const stream = createAiClient({ fetch, storage: null, keys: { groq: 'k' } }).chat({ messages });
+    const stream = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } }).chat({ messages });
     const parts: string[] = [];
     const err = await (async () => {
       try {
@@ -232,7 +263,7 @@ describe('chat failover', () => {
       [POLLINATIONS_URL, () => status(502)],
       [GROQ, () => status(500)],
     ]);
-    const err = await createAiClient({ fetch, storage: null, keys: { groq: 'k' } })
+    const err = await createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } })
       .chat({ messages })
       .text.catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OzAiError);
@@ -249,7 +280,7 @@ describe('chat failover', () => {
       [GROQ, () => sse(['no'])],
     ]);
     const ctl = new AbortController();
-    const text = createAiClient({ fetch, storage: null, keys: { groq: 'k' } }).chat({
+    const text = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } }).chat({
       messages,
       signal: ctl.signal,
     }).text;
@@ -260,7 +291,7 @@ describe('chat failover', () => {
 
   it('privacy local never sends the prompt off the device', async () => {
     const { fetch, calls } = mockFetch([[POLLINATIONS_URL, () => sse(['cloud'])]]);
-    const err = await createAiClient({ fetch, storage: null, keys: { groq: 'k' } })
+    const err = await createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } })
       .chat({ messages, privacy: 'local' })
       .text.catch((e: unknown) => e);
     expect(err).toBeInstanceOf(OzAiError);
@@ -282,7 +313,13 @@ describe('opt-in keyless tiers', () => {
         },
       ],
     ]);
-    const client = createAiClient({ fetch, storage: null, order: ['ai-horde'], enabled: { 'ai-horde': true } });
+    const client = createAiClient({
+      ...OLD,
+      fetch,
+      storage: null,
+      order: ['ai-horde'],
+      enabled: { ...OFF, 'ai-horde': true },
+    });
     await client.chat({ messages }).text;
     client.configure({ models: { 'ai-horde': 'auto' } });
     await client.chat({ messages }).text;
@@ -295,7 +332,7 @@ describe('opt-in keyless tiers', () => {
       [POLLINATIONS_URL, () => status(500)],
       [`${LLM7_URL}/chat/completions`, () => sse(['llm7'])],
     ]);
-    const stream = createAiClient({ fetch, storage: null, enabled: { llm7: true } }).chat({ messages });
+    const stream = createAiClient({ ...OLD, fetch, storage: null, enabled: { ...OFF, llm7: true } }).chat({ messages });
     expect(await stream.text).toBe('llm7');
     expect(stream.provider).toBe('llm7');
   });
@@ -316,7 +353,7 @@ describe('Anthropic tier', () => {
         },
       ],
     ]);
-    const stream = createAiClient({ fetch, storage: null, keys: { anthropic: 'ak' } }).chat({ messages });
+    const stream = createAiClient({ ...OLD, fetch, storage: null, keys: { anthropic: 'ak' } }).chat({ messages });
     expect(await stream.text).toBe('Hi there');
     expect(headers.get('x-api-key')).toBe('ak');
     expect(headers.get('anthropic-dangerous-direct-browser-access')).toBe('true');
@@ -365,6 +402,7 @@ describe('custom endpoint', () => {
       ],
     ]);
     const stream = createAiClient({
+      ...OLD,
       fetch,
       storage: null,
       keys: { custom: 'ck' },
@@ -395,7 +433,7 @@ describe('on-device tiers', () => {
   it('Chrome built-in AI answers when its model is ready and Pollinations failed', async () => {
     const create = fakeLm('available');
     const { fetch } = mockFetch([[POLLINATIONS_URL, () => status(500)]]);
-    const stream = createAiClient({ fetch, storage: null }).chat({
+    const stream = createAiClient({ ...OLD, fetch, storage: null }).chat({
       messages: [
         { role: 'system', content: 'be short' },
         { role: 'user', content: 'hi' },
@@ -415,7 +453,7 @@ describe('on-device tiers', () => {
       [POLLINATIONS_URL, () => status(500)],
       [GROQ, () => sse(['groq'])],
     ]);
-    const client = createAiClient({ fetch, storage: null, keys: { groq: 'k' } });
+    const client = createAiClient({ ...OLD, fetch, storage: null, keys: { groq: 'k' } });
     expect(await client.chat({ messages }).text).toBe('groq');
     fakeLm('available');
     const tools = client.chat({ messages, tools: [{ type: 'function', function: { name: 'x' } }] });

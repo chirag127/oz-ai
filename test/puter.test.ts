@@ -5,6 +5,15 @@ import { mockFetch, sse, status } from './helpers.js';
 
 const g = globalThis as Record<string, unknown>;
 const messages = [{ role: 'user' as const, content: 'hi' }];
+const OFF = {
+  g4f: false,
+  'g4f-oss': false,
+  'g4f-nvidia': false,
+  'g4f-groq': false,
+  'g4f-community': false,
+  grexlabs: false,
+} as const;
+const OLD = { enabled: { ...OFF }, defaultRetries: 0 };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -30,7 +39,7 @@ describe('Puter tier (hidden opt-in)', () => {
   it('does not load Puter.js while an earlier tier answers', async () => {
     const { append } = fakePuterScript();
     const { fetch } = mockFetch([[POLLINATIONS_URL, () => sse(['pollinations'])]]);
-    const client = createAiClient({ fetch, storage: null, enabled: { puter: true } });
+    const client = createAiClient({ ...OLD, fetch, storage: null, enabled: { ...OFF, puter: true } });
     expect(await client.chat({ messages }).text).toBe('pollinations');
     expect(append).not.toHaveBeenCalled();
   });
@@ -38,7 +47,7 @@ describe('Puter tier (hidden opt-in)', () => {
   it('loads Puter.js lazily from the CDN when the chain reaches it, once', async () => {
     const { append, chat } = fakePuterScript();
     const { fetch } = mockFetch([[POLLINATIONS_URL, () => status(503)]]);
-    const client = createAiClient({ fetch, storage: null, enabled: { puter: true }, english: false });
+    const client = createAiClient({ ...OLD, fetch, storage: null, enabled: { ...OFF, puter: true }, english: false });
     const stream = client.chat({ messages });
     expect(await stream.text).toBe('from puter');
     expect(stream.provider).toBe('puter');
@@ -53,7 +62,7 @@ describe('Puter tier (hidden opt-in)', () => {
   it('is off unless enabled', async () => {
     const { append } = fakePuterScript();
     const { fetch } = mockFetch([[POLLINATIONS_URL, () => status(503)]]);
-    await expect(createAiClient({ fetch, storage: null }).chat({ messages }).text).rejects.toThrow(
+    await expect(createAiClient({ ...OLD, fetch, storage: null }).chat({ messages }).text).rejects.toThrow(
       'All AI providers failed',
     );
     expect(append).not.toHaveBeenCalled();

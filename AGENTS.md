@@ -1,47 +1,43 @@
 # oz-ai agent instructions
 
-`@chirag127/oz-ai` (repo `chirag127/oz-ai`) is one keyless, framework-agnostic
-TypeScript AI client for the oriz fleet. It exports `chat`, `complete`,
-`vision`, `image`, `listModels` and `setProviders`, with streaming,
-`AbortSignal` support and multi-provider failover. It throws `OzAiError` only
-after every provider fails.
+`@chirag127/oz-ai` (repo `chirag127/oz-ai`) is a small MIT AI client in the OpenAI format. It has a
+browser failover chain (entry `.`), React helpers (`./react`) and a pass-through Cloudflare Worker
+router (`./worker`).
 
-This repo is a nested submodule at `oriz-kit/packages/ai`, but it is its own
-Git repo with its own npm (`package-lock.json`) setup.
+This repo is a git submodule at `oriz-kit/packages/ai`. It builds inside the oriz-kit pnpm workspace,
+with TypeScript, Vitest and Biome from the oriz-kit root. It has no lockfile of its own.
 
-## Commands
+## Commands (run in `packages/ai`)
 
-| Job     | Command         | Healthy output (tail)                                   |
-| ------- | --------------- | ------------------------------------------------------- |
-| Install | `npm ci`        | `added N packages ...`                                  |
-| Build   | `npm run build` | `DTS ... Build success in ...ms` and `dist\index.d.ts`  |
-| Test    | `npm test`      | `Test Files  2 passed (2)` / `Tests  19 passed (19)`    |
+| Job       | Command                                                          | Healthy output (tail)                       |
+| --------- | ---------------------------------------------------------------- | ------------------------------------------- |
+| Typecheck | `pnpm typecheck`                                                 | `$ tsc -p tsconfig.json`, exit 0            |
+| Test      | `pnpm test`                                                      | `Test Files  3 passed (3)`                  |
+| Build     | `pnpm build`                                                     | `dist/` has index, react, worker `.js/.d.ts` |
+| Lint      | `../../node_modules/.bin/biome check --config-path=../../biome.json .` | `Checked N files ... No fixes applied.` |
+| Worker    | `cd worker-template && ../node_modules/.bin/wrangler deploy --dry-run` | `Total Upload: ... KiB`                |
 
-There is no lint or typecheck script and no CI workflow yet (only
-`.github/dependabot.yml`). The tsup build runs the declaration build, which
-type-checks `src/` with `strict: true`.
+The root `biome check packages/ai` ignores this folder (it is a submodule), so run Biome from inside it.
 
 ## Layout
 
-- `src/index.ts`: provider chain (`providers()`), `withFailover()`, public API.
-- `src/payload.ts`: pure helpers (`buildPayload`, `extractContent`,
-  `extractDelta`, `extractImageUrl`, `modelId`).
-- `src/keyless-ai.d.ts`: types for `@chirag127/keyless-ai`.
-- `src/*.test.ts`: vitest suites (co-located; `vitest.config.ts` pins the
-  include so they run).
-- `tsup.config.ts`: ESM build to `dist/`, `@gpt4free/g4f.dev` external.
-- `docs/index.html`: GitHub Pages landing page.
+- `src/core.ts`: types, `OzAiError`, `ProviderError`, the failover rules (`tripFor`, `Breaker`, `withTtfb`).
+- `src/sse.ts`: SSE and JSON delta reader.
+- `src/client.ts`: `createAiClient`, the tier list, `ChatStream`, `AI_THIRD_PARTY_NOTICE`.
+- `src/react.tsx`: `AiNotice`, `useChat`.
+- `src/worker.ts`: `createAiRouter`, `EEA_UK_CH`.
+- `test/`: Vitest suites with mocked `fetch`. There is no network in tests.
+- `worker-template/`: the `oriz-ai` Worker (`wrangler.jsonc`, `src/index.ts`, README with the secrets).
 
 ## Rules
 
-- ESM only (`"type": "module"`). Keep it framework-agnostic and browser-safe.
-- The provider strategy lives only in `providers()` in `src/index.ts`. Change
-  order there, never in consuming sites.
-- The g4f.dev client loads from the CDN URL at runtime, time-boxed. Do not
-  replace it with a bare `@gpt4free/g4f.dev` import (bundlers cannot resolve it).
-- No API keys or secrets in code. The chain must stay keyless.
-- Never publish to npm from an agent session.
-- Bug fixes: add a failing test in `src/*.test.ts` first.
+- The browser tier order lives only in `createAiClient` (`src/client.ts`), and the Worker order lives only in `upstreams()` (`src/worker.ts`).
+- Use only documented, legitimate requests. No reverse-engineered providers, no bot-check bypass, no spoofed headers.
+- The Worker must stay a pure pass-through: never parse or re-encode the upstream stream (Workers Free has a 10 ms CPU limit).
+- Never log prompts or keys. No keys in code. Worker keys are Wrangler secrets.
+- Keep the core small (about 300 lines of logic). Do not add runtime dependencies.
+- Never publish to npm from an agent session. Deploy only to `*.workers.dev`.
+- Bug fixes: add a failing test in `test/` first.
 
 ## Knowledge
 

@@ -1,7 +1,7 @@
 ---
 type: Reference
-description: Install, build and test commands for oz-ai with healthy output.
-tags: [commands, build, test]
+description: Typecheck, test, build, lint and deploy commands for oz-ai with healthy output.
+tags: [commands, build, test, deploy]
 generated: { by: claude-code, at: 2026-12-10 }
 sources:
   - id: pkg
@@ -11,20 +11,19 @@ sources:
 
 # Commands
 
-Scripts come from `package.json`[^pkg]. Healthy output was observed on
-2026-12-10 with Node 26.
+The scripts come from `package.json`[^pkg]. Run them in `packages/ai` inside the oriz-kit workspace.
+The healthy output below was seen on 2026-12-10 with Node 26.
 
-| Job     | Command         | Healthy output (tail)                                  |
-| ------- | --------------- | ------------------------------------------------------ |
-| Install | `npm ci`        | `added N packages ...`                                 |
-| Build   | `npm run build` | `ESM dist\index.js 11.06 KB`, `DTS ... Build success`  |
-| Test    | `npm test`      | `Test Files  2 passed (2)`, `Tests  19 passed (19)`    |
+| Job       | Command                                                                 | Healthy output (tail)                    |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------- |
+| Typecheck | `pnpm typecheck`                                                        | `$ tsc -p tsconfig.json`, exit 0         |
+| Test      | `pnpm test`                                                             | `Test Files  3 passed (3)`               |
+| Build     | `pnpm build`                                                            | `dist/` with `index`, `react`, `worker`  |
+| Lint      | `../../node_modules/.bin/biome check --config-path=../../biome.json .`  | `No fixes applied.`                      |
+| Dry run   | `cd worker-template && ../node_modules/.bin/wrangler deploy --dry-run`  | `Total Upload: 8.78 KiB / gzip: 3.29 KiB` |
 
-- Build uses tsup (`tsup.config.ts`): ESM only, `dts: true`, `clean: true`,
-  `@gpt4free/g4f.dev` kept external.
-- Tests use vitest (`vitest.config.ts`), including `src/**/*.test.ts` and
-  `tests/**/*.test.ts`. Suites: `failover.test.ts`, `payload.test.ts`.
-- There is no lint script, no typecheck script and no CI workflow. Only
-  Dependabot (`.github/dependabot.yml`, weekly npm and actions) is set up.
+- Install dependencies from the oriz-kit root (pnpm workspace). This package has no lockfile of its own.
+- `wrangler` is a devDependency pinned at an exact version. Deploys go only to `*.workers.dev`.
+- Secrets for the Worker: `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` (`wrangler secret put`).
 
-[^pkg]: `package.json` scripts `build` and `test`, read 2026-12-10.
+[^pkg]: `package.json` scripts, read 2026-12-10.

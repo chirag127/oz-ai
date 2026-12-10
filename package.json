@@ -1,56 +1,77 @@
 {
-	"name": "@chirag127/oz-ai",
-	"version": "0.3.1",
-	"description": "Single client-side AI client for the fleet — wraps g4f (@gpt4free/g4f.dev) with multi-provider failover (default auto-router → DeepInfra → Puter). Framework-agnostic TS. chat/complete/vision/image/listModels, streaming, AbortSignal. Change the provider strategy here, not in every site.",
-	"license": "MIT",
-	"type": "module",
-	"main": "./dist/index.js",
-	"types": "./dist/index.d.ts",
-	"exports": {
-		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
-		},
-		"./package.json": "./package.json"
-	},
-	"files": [
-		"dist",
-		"src"
-	],
-	"scripts": {
-		"build": "tsup",
-		"test": "vitest run"
-	},
-	"keywords": [
-		"g4f",
-		"gpt4free",
-		"ai",
-		"llm",
-		"chat",
-		"no-key",
-		"failover",
-		"openai-compatible",
-		"oriz",
-		"design-system",
-		"framework-agnostic"
-	],
-	"dependencies": {
-		"@chirag127/keyless-ai": "^0.3.0",
-		"@gpt4free/g4f.dev": "^1.1.2"
-	},
-	"devDependencies": {
-		"tsup": "^8.5.0",
-		"typescript": "^5.8.3",
-		"vitest": "^3.2.4"
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/chirag127/oz-ai.git"
-	},
-	"publishConfig": {
-		"access": "public"
-	},
-	"allowScripts": {
-		"esbuild@0.27.7": true
-	}
+  "name": "@chirag127/oz-ai",
+  "version": "0.4.0",
+  "description": "Small OpenAI-shaped AI client with ordered failover: Chrome built-in AI, AI Horde, Pollinations, Puter, your Worker, WebLLM. Plus a pass-through Cloudflare Worker router (Gemini, Groq, OpenRouter free, Workers AI).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "author": "Chirag Singhal",
+  "homepage": "https://github.com/chirag127/oriz-kit/tree/main/packages/ai#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chirag127/oriz-kit.git",
+    "directory": "packages/ai"
+  },
+  "bugs": {
+    "url": "https://github.com/chirag127/oriz-kit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "keywords": [
+    "ai",
+    "llm",
+    "chat",
+    "openai-compatible",
+    "failover",
+    "cloudflare-workers",
+    "chrome-ai",
+    "oriz"
+  ],
+  "files": [
+    "dist",
+    "worker-template",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@mlc-ai/web-llm": "^0.2.89",
+    "react": "^19.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@mlc-ai/web-llm": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "clean": "node ../../scripts/clean.ts dist",
+    "build": "pnpm clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "react": "19.3.1",
+    "wrangler": "4.172.1"
+  }
 }

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "pollinations",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "ai-horde",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "llm7",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "puter",
+    "preflightCors": true,
+    "responseCors": false,
+    "health": "up"
+  },
+  {
+    "id": "gemini",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "openrouter",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "groq",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "cohere",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  },
+  {
+    "id": "anthropic",
+    "preflightCors": true,
+    "responseCors": true,
+    "health": "up"
+  }
+]

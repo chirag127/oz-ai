@@ -1,13 +1,12 @@
 ---
 okf_version: "0.3"
 title: oz-ai knowledge
-description: Durable notes for @chirag127/oz-ai, the OpenAI-format AI client with provider failover and a pass-through Worker router.
+description: Durable notes for @chirag127/oz-ai, the strictly client-side OpenAI-format AI client and on-device helpers.
 license: MIT
 ---
 
 # oz-ai knowledge
 
-- [Architecture: provider chains](architecture.md): the browser tiers, the Worker upstreams, the failover
-  rules and the third-party notice.
-- [Commands](commands.md): typecheck, test, build, lint and deploy commands with healthy output.
-- [Decisions](decisions.md): why it is an own adapter, why g4f was dropped, and the live checks from 2026-12-10.
+- [Architecture: client chain and on-device helpers](architecture.md): default order, privacy floor, BYOK presets, on-device download rules and failover.
+- [Commands](commands.md): typecheck, test, build, lint and monthly endpoint probe commands.
+- [Decisions](decisions.md): why the Worker router was removed in 2.0.0 and the endpoint checks from 2026-12-11.

@@ -5,8 +5,6 @@ interface Chunk {
     delta?: { content?: string | null; tool_calls?: unknown[] };
     message?: { content?: string | null; tool_calls?: unknown[] };
   }>;
-  /** Workers AI binding format. */
-  response?: unknown;
   error?: { message?: string } | string;
 }
 
@@ -15,20 +13,18 @@ function toDelta(chunk: Chunk): ChatDelta | null {
     throw new Error(typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? 'stream error'));
   }
   const part = chunk.choices?.[0]?.delta ?? chunk.choices?.[0]?.message;
-  const content = part ? (part.content ?? '') : typeof chunk.response === 'string' ? chunk.response : '';
+  const content = part?.content ?? '';
   const toolCalls = part?.tool_calls;
   if (!content && !toolCalls?.length) return null;
   return toolCalls?.length ? { content, tool_calls: toolCalls } : { content };
 }
 
-/** Reads an OpenAI chat response (SSE or plain JSON) as deltas. Empty deltas are skipped. */
-export async function* readDeltas(res: Response): AsyncGenerator<ChatDelta> {
-  const type = res.headers.get('content-type') ?? '';
-  if (!res.body || !type.includes('text/event-stream')) {
-    const delta = toDelta((await res.json()) as Chunk);
-    if (delta) yield delta;
-    return;
-  }
+const isSse = (res: Response) =>
+  Boolean(res.body) && (res.headers.get('content-type') ?? '').includes('text/event-stream');
+
+/** Yields the `data:` payload of each server-sent event. Stops at `[DONE]`. */
+export async function* readSseData(res: Response): AsyncGenerator<string> {
+  if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -43,19 +39,70 @@ export async function* readDeltas(res: Response): AsyncGenerator<ChatDelta> {
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
         if (data === '[DONE]') return;
-        let chunk: Chunk;
-        try {
-          chunk = JSON.parse(data) as Chunk;
-        } catch {
-          continue;
-        }
-        const delta = toDelta(chunk);
-        if (delta) yield delta;
+        yield data;
       }
       if (done) return;
     }
   } finally {
     await reader.cancel().catch(() => undefined);
+  }
+}
+
+function parse<T>(data: string): T | undefined {
+  try {
+    return JSON.parse(data) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads an OpenAI chat response (SSE or plain JSON) as deltas. Empty deltas are skipped. */
+export async function* readDeltas(res: Response): AsyncGenerator<ChatDelta> {
+  if (!isSse(res)) {
+    const delta = toDelta((await res.json()) as Chunk);
+    if (delta) yield delta;
+    return;
+  }
+  for await (const data of readSseData(res)) {
+    const chunk = parse<Chunk>(data);
+    const delta = chunk && toDelta(chunk);
+    if (delta) yield delta;
+  }
+}
+
+interface AnthropicEvent {
+  type?: string;
+  delta?: { type?: string; text?: string; stop_reason?: string };
+  content?: Array<{ type?: string; text?: string }>;
+  stop_reason?: string;
+  error?: { message?: string };
+}
+
+/** Reads an Anthropic Messages API response (SSE or JSON). Only `text_delta` text is kept; thinking is skipped. */
+export async function* readAnthropic(res: Response): AsyncGenerator<ChatDelta> {
+  if (!isSse(res)) {
+    const json = (await res.json()) as AnthropicEvent;
+    if (json.error) throw new Error(json.error.message ?? 'Anthropic error');
+    const text = (json.content ?? [])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text ?? '')
+      .join('');
+    if (json.stop_reason === 'refusal' && !text) throw new Error('Anthropic declined the request (refusal)');
+    if (text) yield { content: text };
+    return;
+  }
+  let sent = false;
+  for await (const data of readSseData(res)) {
+    const event = parse<AnthropicEvent>(data);
+    if (!event) continue;
+    if (event.type === 'error') throw new Error(event.error?.message ?? 'Anthropic stream error');
+    if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && event.delta.text) {
+      sent = true;
+      yield { content: event.delta.text };
+    }
+    if (event.type === 'message_delta' && event.delta?.stop_reason === 'refusal' && !sent) {
+      throw new Error('Anthropic declined the request (refusal)');
+    }
   }
 }
 

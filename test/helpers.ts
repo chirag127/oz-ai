@@ -2,6 +2,20 @@ import { vi } from 'vitest';
 
 export type Handler = (init: RequestInit | undefined) => Response | Promise<Response>;
 
+/** An Anthropic Messages SSE response with one `text_delta` per piece. */
+export function anthropicSse(pieces: string[]): Response {
+  const ev = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+  const body = [
+    ev('message_start', { message: { id: 'msg_1' } }),
+    ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }),
+    ...pieces.map((text) => ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })),
+    ev('content_block_stop', { index: 0 }),
+    ev('message_delta', { delta: { stop_reason: 'end_turn' } }),
+    ev('message_stop', {}),
+  ].join('');
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+}
+
 /** A fetch mock that routes by URL prefix and records every URL it was called with. */
 export function mockFetch(routes: Array<[string, Handler]>) {
   const calls: string[] = [];
@@ -47,34 +61,6 @@ export const hang: Handler = (init) =>
   new Promise<Response>((_, reject) => {
     init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   });
-
-/** An in-memory stand-in for the D1 `ai_usage` table. Keys are `day|provider`. */
-export class FakeD1 {
-  readonly rows = new Map<string, { count: number; off: number }>();
-
-  prepare(query: string) {
-    return {
-      bind: (...values: unknown[]) => ({
-        run: async () => {
-          const [day, provider] = values.map(String);
-          const key = `${day}|${provider}`;
-          const row = this.rows.get(key) ?? { count: 0, off: 0 };
-          if (query.includes('SET count')) row.count += 1;
-          else if (query.includes('SET off')) row.off = 1;
-          this.rows.set(key, row);
-          return { success: true };
-        },
-        all: async <T>() => {
-          const day = String(values[0]);
-          const results = [...this.rows]
-            .filter(([key]) => key.startsWith(`${day}|`))
-            .map(([key, row]) => ({ provider: key.split('|')[1], ...row }));
-          return { results: results as T[] };
-        },
-      }),
-    };
-  }
-}
 
 export class MemoryStorage implements Storage {
   readonly #map = new Map<string, string>();

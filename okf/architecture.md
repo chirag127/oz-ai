@@ -1,67 +1,52 @@
 ---
 type: Architecture
-description: How oz-ai orders its browser tiers and Worker upstreams and how it fails over between them.
-tags: [architecture, failover, providers, worker]
-generated: { by: claude-code, at: 2026-12-10 }
+description: How oz-ai 2.0.0 orders its client-side tiers, enforces the local privacy floor, and runs on-device models.
+tags: [architecture, failover, providers, byok, on-device]
+generated: { by: claude-code, at: 2026-12-11 }
+verified: 2026-12-11
 sources:
+  - id: providers
+    resource: src/providers.ts
+    title: Provider catalog
   - id: client
     resource: src/client.ts
     title: Browser client
-  - id: worker
-    resource: src/worker.ts
-    title: Worker router
+  - id: ondevice
+    resource: src/ondevice.ts
+    title: On-device model helpers
   - id: core
     resource: src/core.ts
     title: Failover rules
 ---
 
-# Architecture: provider chains
+# Architecture: client-side chain and on-device helpers
 
-## Browser chain (`createAiClient`)
+## Default chain (`src/providers.ts`, `src/client.ts`)
 
-The tiers are defined in `src/client.ts`[^client], in this order:
+Every call runs straight from the browser[^providers][^client]. The user can reorder all providers and toggle each one on or off via `ChainConfig`. Default order:
 
-1. `chrome-ai`: the `LanguageModel` global (Prompt API). Used only when `availability()` returns `available`
-   and the request has no tools.
-2. `ai-horde`: `oai.aihorde.net/v1` with the anonymous key `0000000000`. The model is picked from
-   `/v1/models` (cached per client) by `pickHordeModel`, because `auto` returns 404.
-3. `pollinations`: `text.pollinations.ai/openai`. Its per-IP 402 `FREE_LIMIT` is mapped to a 45 s cooldown.
-4. `puter`: opt-in. The script `js.puter.com/v2/` is added only when the chain reaches this tier.
-5. `worker`: `<workerUrl>/ai/chat`.
-6. `webllm`: opt-in. It loads `@mlc-ai/web-llm` with a dynamic import, or through a loader function.
+1. `pollinations`: `text.pollinations.ai/openai`, model `openai`. Its 1-reply-per-45-s 402 `FREE_LIMIT` becomes a 45 s cooldown.
+2. `chrome-ai`: Chrome `LanguageModel` (desktop only), used only when `availability()` is `available` and the text has no Indic/Arabic script.
+3. `webllm`: smallest model `SmolLM2-360M-Instruct-q4f16_1-MLC` (~207 MB). Never downloads during a chat; answers only when `hasModelInCache` is true.
+4. BYOK tiers (skipped when no key is set): `gemini`, `openrouter` (with PKCE Connect in `src/openrouter.ts`), `groq`, `cohere`, `anthropic` (Messages API with `anthropic-dangerous-direct-browser-access: true`), and `custom` (needs both key and URL).
+5. Opt-in keyless tiers (off by default): `ai-horde` (anonymous key `0000000000`, notice that volunteers can read prompts) and `llm7` (`api.llm7.io/v1`, model `gpt-oss:20b`).
+6. Hidden opt-in: `puter` (`js.puter.com/v2/`, loaded lazily only when enabled and reached).
 
-A tier that cannot run here (no API, model not ready, tools set) is skipped without tripping the breaker.
+## Privacy floor and English replies
 
-## Worker router (`createAiRouter`)
+- `privacy: 'local'` restricts the chain to tiers marked `local: true` (`chrome-ai`, `webllm`).
+- `withEnglish()` adds `ENGLISH_INSTRUCTION` unless `english: false`.
 
-The upstreams are built in `upstreams()` in `src/worker.ts`[^worker], in this order: Gemini (skipped for the
-`EEA_UK_CH` countries), Groq, OpenRouter `:free`, then Workers AI (binding, or the REST endpoint as a
-fallback). The router returns `new Response(upstream.body)` without reading the stream. Guards run before
-any upstream call: CORS allowlist, 405/404, per-IP limit, body size, JSON shape.
+## On-device helpers (`src/chrome.ts`, `src/ondevice.ts`)
 
-With the optional D1 binding `DB`, the router reads the `ai_usage` rows for the UTC day once per request,
-skips providers with `off = 1` (`day-off`) or a `count` at its `DAILY_LIMITS` value (`limit`), adds 1 to
-`count` after each answer, and sets `off = 1` after 401, 402 or 403. D1 errors are swallowed and shown as
-`d1=error` in `x-oz-ai-skipped`; the in-isolate breaker still applies.
+- Chrome helpers (`chromeTranslate`, `chromeSummarize`, `chromeDetectLanguage`) return `undefined` unless the model is ready (or `allowDownload: true` is passed on a tap).
+- `createOnDevice`[^ondevice] wraps `@huggingface/transformers` (MODNet 6.6 MB, BiRefNet lite 115 MB HD opt-in, Whisper tiny 41 MB, SmolVLM 256M 189 MB opt-in) and `tesseract.js` OCR (`tessdata_fast`). Models load from the Hugging Face CDN only after `download()` is called from a tap; `downloadAdvice()` formats the size, adds a Wi-Fi hint above 50 MB and sets `autoAllowed: false` on 2G or Data Saver.
 
 ## Failover rules (`src/core.ts`)
 
-`tripFor`[^core] maps a status code to an action:
+`tripFor`[^core] turns 401/402/403 into a UTC-day skip (cleared by `configure()` when a key changes), 429 into a `Retry-After` or 60 s cooldown, and 5xx / network error / 15 s TTFB timeout into an immediate move to the next provider. A failure after the first token throws `OzAiError` with `partial: true`.
 
-- 401, 402 and 403: the provider is off for the rest of the UTC day.
-- 429: a cooldown for `Retry-After` (60 s by default, 24 h at most).
-- Anything else (5xx, network error, 15 s with no first byte from `withTtfb`): try the next provider, with
-  no cooldown.
-
-`Breaker` keeps cooldowns in memory and the day flags in memory plus optional `sessionStorage`.
-After the first delta, the chain is locked to that provider, and a later failure throws `OzAiError` with
-`partial: true`.
-
-## Notice
-
-`AI_THIRD_PARTY_NOTICE` and `<AiNotice />` tell users that prompts go to third-party AI services and that
-they should not enter private data.
-
-[^client]: `src/client.ts`, written 2026-12-10.
-[^worker]: `src/worker.ts`, written 2026-12-10.
-[^core]: `src/core.ts`, written 2026-12-10.
+[^providers]: `src/providers.ts`, written 2026-12-11.
+[^client]: `src/client.ts`, written 2026-12-11.
+[^ondevice]: `src/ondevice.ts`, written 2026-12-11.
+[^core]: `src/core.ts`, updated 2026-12-11.

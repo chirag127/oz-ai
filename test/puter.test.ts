@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAiClient, HORDE_URL, POLLINATIONS_URL, PUTER_URL } from '../src/index.js';
+import { createAiClient, POLLINATIONS_URL, PUTER_URL } from '../src/index.js';
 import { mockFetch, sse, status } from './helpers.js';
 
 const g = globalThis as Record<string, unknown>;
@@ -26,24 +26,19 @@ function fakePuterScript() {
   return { append, chat };
 }
 
-describe('Puter tier', () => {
+describe('Puter tier (hidden opt-in)', () => {
   it('does not load Puter.js while an earlier tier answers', async () => {
     const { append } = fakePuterScript();
-    const { fetch } = mockFetch([
-      [`${HORDE_URL}/models`, () => status(500)],
-      [POLLINATIONS_URL, () => sse(['pollinations'])],
-    ]);
-    expect(await createAiClient({ fetch, storage: null, puter: true }).chat({ messages }).text).toBe('pollinations');
+    const { fetch } = mockFetch([[POLLINATIONS_URL, () => sse(['pollinations'])]]);
+    const client = createAiClient({ fetch, storage: null, enabled: { puter: true } });
+    expect(await client.chat({ messages }).text).toBe('pollinations');
     expect(append).not.toHaveBeenCalled();
   });
 
   it('loads Puter.js lazily from the CDN when the chain reaches it, once', async () => {
     const { append, chat } = fakePuterScript();
-    const { fetch } = mockFetch([
-      [`${HORDE_URL}/models`, () => status(500)],
-      [POLLINATIONS_URL, () => status(503)],
-    ]);
-    const client = createAiClient({ fetch, storage: null, puter: true });
+    const { fetch } = mockFetch([[POLLINATIONS_URL, () => status(503)]]);
+    const client = createAiClient({ fetch, storage: null, enabled: { puter: true }, english: false });
     const stream = client.chat({ messages });
     expect(await stream.text).toBe('from puter');
     expect(stream.provider).toBe('puter');
@@ -57,10 +52,7 @@ describe('Puter tier', () => {
 
   it('is off unless enabled', async () => {
     const { append } = fakePuterScript();
-    const { fetch } = mockFetch([
-      [`${HORDE_URL}/models`, () => status(500)],
-      [POLLINATIONS_URL, () => status(503)],
-    ]);
+    const { fetch } = mockFetch([[POLLINATIONS_URL, () => status(503)]]);
     await expect(createAiClient({ fetch, storage: null }).chat({ messages }).text).rejects.toThrow(
       'All AI providers failed',
     );

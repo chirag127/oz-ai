@@ -1,4 +1,4 @@
-/** Shared types, errors and failover rules for the browser client and the Worker router. */
+/** Shared types, errors and failover rules for the browser client. */
 
 export type Role = 'system' | 'user' | 'assistant' | 'tool';
 
@@ -139,6 +139,22 @@ export class Breaker {
     if (trip.kind === 'cooldown') this.#until.set(name, this.#now() + trip.ms);
     if (trip.kind !== 'day') return;
     this.#days[name] = utcDay(this.#now());
+    this.#save();
+  }
+
+  /** Lifts the cooldown and day flag of one provider, or of all (for example after the user changes a key). */
+  clear(name?: string): void {
+    if (name === undefined) {
+      this.#until.clear();
+      this.#days = {};
+    } else {
+      this.#until.delete(name);
+      delete this.#days[name];
+    }
+    this.#save();
+  }
+
+  #save(): void {
     try {
       this.#storage?.setItem(this.#key, JSON.stringify(this.#days));
     } catch {

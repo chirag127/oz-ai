@@ -6,7 +6,7 @@
     <title>@chirag127/oz-ai</title>
     <meta
       name="description"
-      content="@chirag127/oz-ai: a small MIT AI client in the OpenAI format with ordered failover (Chrome built-in AI, AI Horde, Pollinations, Puter, your Worker, WebLLM) and a pass-through Cloudflare Worker router."
+      content="@chirag127/oz-ai: strictly client-side MIT AI client with ordered failover (Pollinations, on-device Chrome AI and WebLLM, user BYOK keys, opt-in AI Horde, LLM7 and Puter)."
     />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/basecoat-css@1.4.5/dist/basecoat.cdn.min.css" />
   </head>
@@ -14,8 +14,8 @@
     <main class="mx-auto max-w-2xl p-4 space-y-6">
       <h1 class="text-2xl font-semibold">@chirag127/oz-ai</h1>
       <p>
-        A small MIT AI client in the OpenAI format. It tries free providers in order and moves to the next one
-        when a provider fails. It also ships a Cloudflare Worker router that passes answers through unchanged.
+        A small, strictly client-side MIT AI client in the OpenAI format. No server of our own. It tries
+        providers in the user's order and moves on when one fails.
       </p>
 
       <div class="alert" role="note">
@@ -27,39 +27,16 @@
       </div>
 
       <section class="card">
-        <header><h2>Browser chain</h2></header>
+        <header><h2>Default chain</h2></header>
         <section>
           <ol class="list-decimal pl-6 space-y-1">
-            <li>Chrome built-in AI (Prompt API), when the model is ready</li>
-            <li>AI Horde, with its documented anonymous key</li>
-            <li>Pollinations (legacy OpenAI endpoint)</li>
-            <li>Puter.js, opt in, loaded only when needed</li>
-            <li>Your own Worker router</li>
-            <li>WebLLM on the device, opt in</li>
+            <li>Pollinations (text.pollinations.ai/openai, model openai)</li>
+            <li>On-device: Chrome built-in AI, then WebLLM (opt-in download)</li>
+            <li>User's own keys: Gemini, OpenRouter (PKCE), Groq, Cohere, Anthropic, custom URL</li>
+            <li>Opt-in keyless: AI Horde (volunteers can read prompts), LLM7, hidden Puter.js</li>
           </ol>
         </section>
       </section>
-
-      <section class="card">
-        <header><h2>Worker router</h2></header>
-        <section>
-          <ol class="list-decimal pl-6 space-y-1">
-            <li>Gemini (skipped for the EU, EEA, UK and Switzerland)</li>
-            <li>Groq</li>
-            <li>OpenRouter free models</li>
-            <li>Cloudflare Workers AI</li>
-          </ol>
-          <p class="mt-2">
-            402 skips a provider for the day. 429 waits for Retry-After. 5xx, a network error or 15 s with no first
-            byte moves to the next provider.
-          </p>
-        </section>
-      </section>
-
-      <p>
-        <a class="btn-outline" href="https://www.npmjs.com/package/@chirag127/oz-ai">npm</a>
-        <a class="btn-outline" href="https://github.com/chirag127/oz-ai">Source</a>
-      </p>
     </main>
   </body>
 </html>

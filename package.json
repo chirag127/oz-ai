@@ -1,7 +1,7 @@
 {
   "name": "@chirag127/oz-ai",
-  "version": "1.0.0",
-  "description": "Small OpenAI-shaped AI client with ordered failover: Chrome built-in AI, AI Horde, Pollinations, Puter, your Worker, WebLLM. Plus a pass-through Cloudflare Worker router (Gemini, Groq, OpenRouter free, Workers AI).",
+  "version": "2.0.0",
+  "description": "Strictly client-side AI chain in the OpenAI format: Pollinations, on-device (Chrome built-in AI, WebLLM, transformers.js, Tesseract.js), then the user's own keys (Gemini, OpenRouter, Groq, Cohere, Anthropic, custom). No server.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -27,13 +27,14 @@
     "chat",
     "openai-compatible",
     "failover",
-    "cloudflare-workers",
+    "byok",
     "chrome-ai",
+    "webllm",
+    "on-device",
     "oriz"
   ],
   "files": [
     "dist",
-    "worker-template",
     "README.md"
   ],
   "exports": {
@@ -45,20 +46,12 @@
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
     },
-    "./worker": {
-      "types": "./dist/worker.d.ts",
-      "import": "./dist/worker.js"
-    },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
-    "@mlc-ai/web-llm": "^0.2.89",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {
-    "@mlc-ai/web-llm": {
-      "optional": true
-    },
     "react": {
       "optional": true
     }
@@ -67,11 +60,11 @@
     "clean": "node ../../scripts/clean.ts dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "probe": "node scripts/probe-endpoints.ts"
   },
   "devDependencies": {
     "@types/react": "19.3.3",
-    "react": "19.3.1",
-    "wrangler": "4.172.1"
+    "react": "19.3.1"
   }
 }

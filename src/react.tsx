@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { AI_THIRD_PARTY_NOTICE, type AiClient, type AiClientOptions, createAiClient } from './client.js';
 import type { ChatMessage } from './core.js';
+import type { ProviderId } from './providers.js';
 
 export interface AiNoticeProps {
   className?: string;
@@ -25,7 +26,7 @@ export interface UseChat {
   busy: boolean;
   error: Error | null;
   /** The provider that answered last. */
-  provider: string | undefined;
+  provider: ProviderId | undefined;
   setMessages(messages: ChatMessage[]): void;
 }
 
@@ -38,7 +39,7 @@ export function useChat(options: AiClientOptions | AiClient = {}): UseChat {
   const [messages, setState] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const [provider, setProvider] = useState<string>();
+  const [provider, setProvider] = useState<ProviderId>();
 
   const setMessages = useCallback((next: ChatMessage[]) => {
     historyRef.current = next;

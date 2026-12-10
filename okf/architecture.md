@@ -39,6 +39,11 @@ The upstreams are built in `upstreams()` in `src/worker.ts`[^worker], in this or
 fallback). The router returns `new Response(upstream.body)` without reading the stream. Guards run before
 any upstream call: CORS allowlist, 405/404, per-IP limit, body size, JSON shape.
 
+With the optional D1 binding `DB`, the router reads the `ai_usage` rows for the UTC day once per request,
+skips providers with `off = 1` (`day-off`) or a `count` at its `DAILY_LIMITS` value (`limit`), adds 1 to
+`count` after each answer, and sets `off = 1` after 401, 402 or 403. D1 errors are swallowed and shown as
+`d1=error` in `x-oz-ai-skipped`; the in-isolate breaker still applies.
+
 ## Failover rules (`src/core.ts`)
 
 `tripFor`[^core] maps a status code to an action:

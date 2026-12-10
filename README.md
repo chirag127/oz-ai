@@ -59,7 +59,7 @@ const { messages, send, stop, busy, error, provider } = useChat({ workerUrl });
 
 `createAiRouter(env)` handles `POST /ai/chat` with an OpenAI body, and `stream: true` works. It returns the upstream body as is, with no SSE parsing, so a streamed answer costs almost no CPU on Workers Free.
 
-Order: Gemini (OpenAI-compatible endpoint; skipped when `request.cf.country` is in the EU, EEA, UK or CH), Groq, OpenRouter `:free`, then Workers AI (`env.AI` binding, or the REST endpoint). The failover rules match the browser chain, and the state is kept in the isolate.
+Order: Gemini (OpenAI-compatible endpoint; skipped when `request.cf.country` is in the EU, EEA, UK or CH), Groq, OpenRouter `:free`, then Workers AI (`env.AI` binding, or the REST endpoint). The failover rules match the browser chain. Cooldowns are kept in the isolate. With an optional D1 binding `DB` (table in `worker-template/schema.sql`), the day-off flags and a daily answer count per provider are kept in D1, and `DAILY_LIMITS` (for example `gemini=900,openrouter=45`) stops a provider before its quota runs out.
 
 Guards: a CORS allowlist (`ALLOWED_ORIGINS`), a body size limit (`MAX_BODY_BYTES`, default 64 KiB), and a per-IP limit (`RATE_LIMIT_PER_MINUTE`, default 20). The response header `x-oz-ai-provider` names the provider that answered. `x-oz-ai-skipped` lists the providers that were skipped and their status codes. The router never logs prompts or keys.
 
@@ -70,7 +70,7 @@ See [`worker-template/`](./worker-template) for a ready Worker, its `wrangler.js
 - AI Horde runs on volunteer workers, so its queue can be slow, and the workers can read prompts.
 - Pollinations allows about 1 reply per 45 s per IP, and the endpoint is a legacy one.
 - Chrome built-in AI works only in desktop Chrome with enough disk space and memory.
-- The Worker cooldowns and IP counters reset when the isolate restarts.
+- The Worker cooldowns and IP counters reset when the isolate restarts. Without D1, the day-off flags do too.
 
 ## License
 

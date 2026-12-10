@@ -1,6 +1,6 @@
 {
   "name": "@chirag127/oz-ai",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "Small OpenAI-shaped AI client with ordered failover: Chrome built-in AI, AI Horde, Pollinations, Puter, your Worker, WebLLM. Plus a pass-through Cloudflare Worker router (Gemini, Groq, OpenRouter free, Workers AI).",
   "license": "MIT",
   "type": "module",

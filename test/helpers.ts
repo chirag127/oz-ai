@@ -48,6 +48,34 @@ export const hang: Handler = (init) =>
     init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   });
 
+/** An in-memory stand-in for the D1 `ai_usage` table. Keys are `day|provider`. */
+export class FakeD1 {
+  readonly rows = new Map<string, { count: number; off: number }>();
+
+  prepare(query: string) {
+    return {
+      bind: (...values: unknown[]) => ({
+        run: async () => {
+          const [day, provider] = values.map(String);
+          const key = `${day}|${provider}`;
+          const row = this.rows.get(key) ?? { count: 0, off: 0 };
+          if (query.includes('SET count')) row.count += 1;
+          else if (query.includes('SET off')) row.off = 1;
+          this.rows.set(key, row);
+          return { success: true };
+        },
+        all: async <T>() => {
+          const day = String(values[0]);
+          const results = [...this.rows]
+            .filter(([key]) => key.startsWith(`${day}|`))
+            .map(([key, row]) => ({ provider: key.split('|')[1], ...row }));
+          return { results: results as T[] };
+        },
+      }),
+    };
+  }
+}
+
 export class MemoryStorage implements Storage {
   readonly #map = new Map<string, string>();
   get length() {

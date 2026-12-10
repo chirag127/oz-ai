@@ -9,7 +9,7 @@ updates:
       all-deps:
         patterns: ["*"]
     ignore:
-      - dependency-name: "@chirag127/*"   # workspace/path deps Dependabot can't resolve
+      - dependency-name: "@chirag127/*" # workspace/path deps Dependabot can't resolve
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

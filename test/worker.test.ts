@@ -9,7 +9,7 @@ import {
   GROQ_URL,
   OPENROUTER_URL,
 } from '../src/worker.js';
-import { hang, mockFetch, sse, status } from './helpers.js';
+import { FakeD1, hang, mockFetch, sse, status } from './helpers.js';
 
 const env: AiRouterEnv = {
   GEMINI_API_KEY: 'g-key',
@@ -183,6 +183,51 @@ describe('createAiRouter failover rules', () => {
     await vi.advanceTimersByTimeAsync(15_001);
     const res = await pending;
     expect(res.headers.get('x-oz-ai-provider')).toBe('groq');
+  });
+});
+
+describe('createAiRouter daily counters in D1', () => {
+  it('keeps a 402 day-off across isolates', async () => {
+    const db = new FakeD1();
+    const { fetch, calls } = mockFetch([
+      [GEMINI_URL, () => status(402)],
+      [GROQ_URL, () => sse(['q'])],
+    ]);
+    await createAiRouter({ ...env, DB: db }, { fetch, state: createRouterState() })(req());
+    const res = await createAiRouter({ ...env, DB: db }, { fetch, state: createRouterState() })(req());
+    expect(res.headers.get('x-oz-ai-provider')).toBe('groq');
+    expect(res.headers.get('x-oz-ai-skipped')).toBe('gemini=day-off');
+    expect(calls.filter((c) => c === GEMINI_URL)).toHaveLength(1);
+  });
+
+  it('counts answers per provider per UTC day and stops at the daily limit', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
+    const db = new FakeD1();
+    const { fetch, calls } = mockFetch([
+      [GEMINI_URL, () => sse(['g'])],
+      [GROQ_URL, () => sse(['q'])],
+    ]);
+    const route = () =>
+      createAiRouter({ ...env, DB: db, DAILY_LIMITS: 'gemini=2' }, { fetch, state: createRouterState() })(req());
+    for (let i = 0; i < 3; i++) await route();
+    expect(calls.filter((c) => c === GEMINI_URL)).toHaveLength(2);
+    expect(db.rows.get('2026-12-10|gemini')?.count).toBe(2);
+    expect(db.rows.get('2026-12-10|groq')?.count).toBe(1);
+    vi.setSystemTime(new Date('2026-12-11T00:00:01Z'));
+    expect((await route()).headers.get('x-oz-ai-provider')).toBe('gemini');
+  });
+
+  it('still answers when D1 fails', async () => {
+    const broken = {
+      prepare(): never {
+        throw new Error('d1 down');
+      },
+    };
+    const { fetch } = mockFetch([[GEMINI_URL, () => sse(['g'])]]);
+    const res = await createAiRouter({ ...env, DB: broken }, { fetch, state: createRouterState() })(req());
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-oz-ai-skipped')).toBe('d1=error');
   });
 });
 

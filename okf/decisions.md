@@ -1,6 +1,6 @@
 ---
 type: Reference
-description: Decisions behind oz-ai 3.0.0 and 4.0.0: gpt4free tiers with stale guard, the Node entry, keyless and cookie providers, exclusions and live probes.
+description: Decisions behind oz-ai 3.0.0, 4.0.0 and 4.1.0: runtime entries, gpt4free tiers with stale guard, the Node entry, keyless and cookie providers, exclusions and live probes.
 tags: [decisions, providers, cors, gpt4free, ollama, node, cli]
 generated: { by: claude-code, at: 2026-12-11 }
 verified: 2026-12-11
@@ -8,6 +8,22 @@ stale_after: 2027-03-11
 ---
 
 # Decisions
+
+## 4.1.0: one entry per runtime (2026-12-11, owner form answers)
+
+- Owner choices: support userscripts, MV3 extensions, Cloudflare Workers / Deno / Bun and VS Code; one npm
+  package `@chirag127/oz-ai` with one entry per runtime; userscripts load it with `@require` from jsDelivr pinned
+  to a version; keys and order are shared with the oriz.in settings.
+- `src/runtime/client.ts` wraps the Node chain with a pluggable transport (`fetch`) and settings store, so every
+  runtime keeps the same chain, stale guard, privacy levels, timeouts and retries.
+- `src/runtime/profiles.ts` blocks cookie providers in userscripts and extensions, and local providers (Ollama)
+  in Workers. The Anthropic tier sends `anthropic-dangerous-direct-browser-access` only where a browser origin goes.
+- Userscript transport `gmFetch` always sends `anonymous: true`, so browser cookies are never attached or read.
+- The VS Code entry never imports `vscode`; it takes `context.secrets` and `vscode.workspace` and writes
+  settings to the user scope only.
+- Workers are tested with Vitest and a mocked `fetch`: Defender blocks `workerd.exe` on the owner's PC.
+- `npm run size` and `test/runtimes.test.ts` check a gzip budget per entry and no `node:` imports in the
+  browser, userscript, extension and worker bundles.
 
 ## 4.0.0: Node entry, CLI and standalone build (2026-12-11, owner form answers)
 

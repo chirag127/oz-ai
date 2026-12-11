@@ -1,0 +1,62 @@
+{
+  "name": "oz-ai-vscode-demo",
+  "displayName": "oz-ai demo",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [],
+  "dependencies": {
+    "@chirag127/oz-ai": "4.1.0"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "ozAi.ask",
+        "title": "oz-ai: Ask"
+      },
+      {
+        "command": "ozAi.setKey",
+        "title": "oz-ai: Set API key"
+      }
+    ],
+    "configuration": {
+      "title": "oz-ai",
+      "properties": {
+        "ozAi.order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Provider order."
+        },
+        "ozAi.enabled": {
+          "type": "object",
+          "description": "On or off per provider id."
+        },
+        "ozAi.models": {
+          "type": "object",
+          "description": "Model per provider id."
+        },
+        "ozAi.timeouts": {
+          "type": "object",
+          "description": "First-byte timeout per provider id, in ms."
+        },
+        "ozAi.retries": {
+          "type": "object",
+          "description": "Retries per provider id (0 to 5)."
+        },
+        "ozAi.featurePrivacy": {
+          "type": "object",
+          "description": "any, no-log or local per feature id."
+        },
+        "ozAi.english": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    }
+  }
+}

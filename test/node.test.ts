@@ -505,7 +505,8 @@ describe('oz-ai CLI', () => {
   });
 
   it('streams an answer from the chain and names the provider on stderr', async () => {
-    const { fetch } = recorder(() => sseMeta(['4', '2']));
+    // The CLI uses the real clock, so the reply must be fresh now (the stale guard rejects older replies).
+    const { fetch } = recorder(() => sseMeta(['4', '2'], { created: Math.floor(Date.now() / 1000) }));
     const t = io(fetch);
     expect(await runCli(['what', 'is', '6x7'], t.io)).toBe(0);
     expect(t.out.join('')).toBe('42\n');

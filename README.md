@@ -8,12 +8,120 @@ every request goes straight from the browser or from Node to the provider.
 - Your own API keys are optional. They are passed in config and sent only to that provider.
 - Settings UI for the browser: <https://oriz.in/settings/>
 
-There are two entries:
+It is one npm package with one entry point per runtime. Every entry shares the same chain, stale-reply guard,
+privacy levels, timeouts and retries. Only the transport (how a request is sent) and the settings store change.
 
-| Entry | Runtime | What it adds |
-| --- | --- | --- |
-| `@chirag127/oz-ai` | Browser (also works in Node) | Providers that allow browser calls (CORS), on-device models, BYOK |
-| `@chirag127/oz-ai/node` | Node 20 or later | Also keyless providers without CORS, your own pasted cookies, more BYOK, a CLI |
+## Runtimes
+
+| Runtime | Entry | Install | Transport | Settings store | Providers that work there |
+| --- | --- | --- | --- | --- | --- |
+| Browser page | `@chirag127/oz-ai` | `npm i @chirag127/oz-ai` | `fetch` (needs CORS) | `localStorage` via oriz.in settings | CORS providers, Chrome AI, WebLLM, BYOK, opt-in Ollama |
+| Node 20+ and CLI | `@chirag127/oz-ai/node` | `npm i @chirag127/oz-ai` or `npx @chirag127/oz-ai` | `fetch` | config object, CLI reads `OZ_AI_*` | the full Node catalog: gateways, Kilo, AI Horde, your cookies, BYOK, Ollama |
+| Userscript | `@chirag127/oz-ai/userscript` or `dist/oz-ai.userscript.js` (global `ozAi`) | `@require` from jsDelivr (below) | `GM_xmlhttpRequest` / `GM.xmlHttpRequest` (no CORS needed) | `GM_getValue` / `GM_setValue` | Node catalog except cookie providers |
+| MV3 browser extension | `@chirag127/oz-ai/extension` | `npm i @chirag127/oz-ai` and bundle | `fetch` in the service worker with `host_permissions` | `chrome.storage.local` | Node catalog except cookie providers |
+| Cloudflare Workers, Deno, Bun | `@chirag127/oz-ai/worker` | `npm i @chirag127/oz-ai` (Deno: `npm:@chirag127/oz-ai@4.1.0/worker`) | `fetch`, no `node:` imports | config, or an `env` object you pass | Node catalog except cookie and local providers (no Ollama) |
+| VS Code extension | `@chirag127/oz-ai/vscode` | `npm i @chirag127/oz-ai` (`@types/vscode` optional peer) | Node `fetch` | keys in `SecretStorage`, the rest in `ozAi.*` settings | the full Node catalog |
+
+Runnable examples for each runtime are in [`examples/`](examples/).
+
+### Userscript
+
+```js
+// ==UserScript==
+// @name         my script
+// @match        https://example.com/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @require      https://cdn.jsdelivr.net/npm/@chirag127/oz-ai@4.1.0/dist/oz-ai.userscript.js
+// @connect      g4f.space
+// @connect      text.pollinations.ai
+// @connect      api.grexlabs.in
+// @connect      api.kilo.ai
+// @connect      oai.aihorde.net
+// ==/UserScript==
+
+const ai = ozAi.createUserscriptClient();
+const stream = ai.chat({ messages: [{ role: 'user', content: 'Hi' }] });
+console.log(stream.provider, await stream.text);
+```
+
+- Always pin the version in the `@require` URL.
+- Add one `@connect` line per provider host you use. `ozAi.userscriptConnectLines()` prints all of them;
+  [`examples/userscript/oz-ai-demo.user.js`](examples/userscript/oz-ai-demo.user.js) has the full list.
+- Requests are sent with `anonymous: true`, so the browser's cookies are never attached or read.
+- Answers arrive whole by default. Pass `stream: true` to use Tampermonkey's `responseType: 'stream'`.
+
+### Browser extension (MV3)
+
+```json
+{
+  "manifest_version": 3,
+  "permissions": ["storage"],
+  "host_permissions": ["https://g4f.space/*", "https://text.pollinations.ai/*", "https://api.grexlabs.in/*",
+    "https://api.kilo.ai/*", "https://oai.aihorde.net/*", "https://api.groq.com/*", "http://localhost/*"],
+  "background": { "service_worker": "dist/background.js", "type": "module" },
+  "content_scripts": [{ "matches": ["https://oriz.in/settings/*"], "js": ["dist/oriz-bridge.js"] }]
+}
+```
+
+```js
+// service worker
+import { createExtensionClient, serveAiMessages } from '@chirag127/oz-ai/extension';
+serveAiMessages(createExtensionClient());
+// content script or popup
+import { extensionChat } from '@chirag127/oz-ai/extension';
+for await (const d of extensionChat({ messages })) render(d.content);
+```
+
+`hostPermissions()` returns the full list. List only the hosts you use. The full manifest is in
+[`examples/extension/manifest.json`](examples/extension/manifest.json).
+
+### Worker, Deno, Bun
+
+```js
+import { createWorkerClient } from '@chirag127/oz-ai/worker';
+export default {
+  async fetch(request, env) {
+    const ai = createWorkerClient({ env }); // reads OZ_AI_KEY_<ID> secrets from env
+    return new Response(await ai.chat({ messages: [{ role: 'user', content: 'Hi' }] }).text);
+  },
+};
+```
+
+### VS Code
+
+```js
+const { createVscodeClient, setVscodeKey } = await import('@chirag127/oz-ai/vscode');
+const ai = createVscodeClient({ secrets: context.secrets, workspace: vscode.workspace });
+```
+
+Keys go to `SecretStorage`. Order, switches, models, timeouts, retries and privacy go to the user's `ozAi.*`
+settings, never to a workspace file.
+
+## Shared settings with oriz.in
+
+The settings page at <https://oriz.in/settings/> saves one record in `localStorage['oz-ai:settings']`
+(schema 2 of `@chirag127/ai-settings`). Every runtime can use the same order, models, timeouts, retries and
+privacy choices:
+
+- `importFromOriz()` reads the record when the code runs on `https://oriz.in`. It returns nothing on any other
+  origin.
+- The bridge copies the record into the runtime's own store and copies it again on every `storage` event:
+  - Userscript: add `@match https://oriz.in/settings/*` to the same script and call
+    `ozAi.startOrizUserscriptBridge()` there. GM storage belongs to one script, so the bridge must be in it.
+  - Extension: a content script on `https://oriz.in/settings/*` calls `startOrizExtensionBridge()`.
+- `parseOrizExport(text)` reads a settings file exported on oriz.in (for Workers, Deno, Bun and VS Code).
+
+**Privacy note.** API keys are copied only when the record says you chose to share them (`shareKeys: true`, the
+"include my keys" choice on oriz.in). Otherwise only order, switches, models, URLs, timeouts, retries, privacy
+and the English choice are copied. When you stop sharing, keys that an earlier sync copied are removed from the
+runtime; keys you typed into the runtime itself stay. Cookies are never copied. Copied keys sit in plain text in
+GM storage or `chrome.storage.local`, the same as on oriz.in.
+
+The oriz.in settings page still needs a saved `shareKeys` field and a same-tab `oz-ai:settings-changed` event
+before keys can move. Until then the bridge copies everything except keys. The change list is in
+[`okf/oriz-settings-bridge.md`](okf/oriz-settings-bridge.md).
 
 ## Notice
 
@@ -76,7 +184,7 @@ The CLI reads credentials from environment variables only:
 `OZ_AI_COOKIE_HUGGINGCHAT`, `OZ_AI_CUSTOM_URL`, `OZ_AI_OLLAMA_URL` and `OZ_AI_CLOUDFLARE_ACCOUNT_ID`.
 It prints the answer on stdout and the provider that answered on stderr. It never prints keys.
 
-## Config (both entries)
+## Config (every entry)
 
 | Field | Meaning |
 | --- | --- |

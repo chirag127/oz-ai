@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "oz-ai demo",
+  "version": "1.0.0",
+  "description": "Free LLM answers through @chirag127/oz-ai, with settings shared from oriz.in.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://api.airforce/*",
+    "https://api.anthropic.com/*",
+    "https://api.blackbox.ai/*",
+    "https://api.cloudflare.com/*",
+    "https://api.cohere.ai/*",
+    "https://api.deepinfra.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.grexlabs.in/*",
+    "https://api.groq.com/*",
+    "https://api.kilo.ai/*",
+    "https://api.llm7.io/*",
+    "https://api.mistral.ai/*",
+    "https://api.moonshot.ai/*",
+    "https://g4f.space/*",
+    "https://gen.pollinations.ai/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://integrate.api.nvidia.com/*",
+    "http://localhost/*",
+    "https://oai.aihorde.net/*",
+    "https://open.bigmodel.cn/*",
+    "https://openrouter.ai/*",
+    "https://router.huggingface.co/*",
+    "https://text.pollinations.ai/*"
+  ],
+  "background": { "service_worker": "dist/background.js", "type": "module" },
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["https://oriz.in/settings/*"], "js": ["dist/oriz-bridge.js"], "run_at": "document_idle" }
+  ]
+}

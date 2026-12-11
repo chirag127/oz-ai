@@ -7,8 +7,9 @@
 import { parseArgs } from 'node:util';
 import type { Privacy } from '../chain.js';
 import { OzAiError } from '../core.js';
-import { createNodeAiClient, type NodeChainConfig, nodeBlocker, nodeProviderStatus } from './client.js';
-import { isNodeProviderId, NODE_COOKIE_IDS, NODE_KEY_IDS, NODE_PROVIDERS, type NodeProviderId } from './providers.js';
+import { configFromEnv } from '../env.js';
+import { createNodeAiClient, nodeBlocker, nodeProviderStatus } from './client.js';
+import { isNodeProviderId, NODE_PROVIDERS, type NodeProviderId } from './providers.js';
 
 export interface CliIo {
   out(text: string): void;
@@ -33,32 +34,7 @@ Credentials come from environment variables only, for example OZ_AI_KEY_GROQ,
 OZ_AI_COOKIE_GEMINI_WEB, OZ_AI_CUSTOM_URL, OZ_AI_OLLAMA_URL. See https://oriz.in/settings/
 `;
 
-const envName = (prefix: string, id: string) => `${prefix}${id.toUpperCase().replace(/-/g, '_')}`;
-
-/** Builds a chain config from `OZ_AI_*` environment variables. */
-export function configFromEnv(env: Record<string, string | undefined>): NodeChainConfig {
-  const keys: NodeChainConfig['keys'] = {};
-  for (const id of NODE_KEY_IDS) {
-    const value = env[envName('OZ_AI_KEY_', id)]?.trim();
-    if (value) keys[id] = value;
-  }
-  const cookies: NodeChainConfig['cookies'] = {};
-  for (const id of NODE_COOKIE_IDS) {
-    const value = env[envName('OZ_AI_COOKIE_', id)]?.trim();
-    if (value) cookies[id] = value;
-  }
-  const pick = (name: string) => env[name]?.trim() || undefined;
-  const customUrl = pick('OZ_AI_CUSTOM_URL');
-  const ollamaUrl = pick('OZ_AI_OLLAMA_URL');
-  const cloudflareAccountId = pick('OZ_AI_CLOUDFLARE_ACCOUNT_ID');
-  return {
-    keys,
-    cookies,
-    ...(customUrl && { customUrl }),
-    ...(ollamaUrl && { ollamaUrl }),
-    ...(cloudflareAccountId && { cloudflareAccountId }),
-  };
-}
+export { configFromEnv };
 
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
   let parsed: ReturnType<typeof parse>;

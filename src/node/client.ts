@@ -19,6 +19,7 @@ import { customChatUrl, pickHordeModel, toAnthropicBody, withEnglish } from '../
 import { Breaker, DEFAULT_RETRIES, ProviderError, SeenIds, StaleReplyError } from '../core.js';
 import { ollamaBaseUrl, probeOllama } from '../models.js';
 import { ANTHROPIC_URL, G4F_EXPLICIT_MODEL, G4F_URL, HORDE_ANON_KEY, HORDE_URL } from '../providers.js';
+import { type RuntimeName, runtimeBlocker, sendsBrowserOrigin } from '../runtime/profiles.js';
 import { readAnthropic } from '../sse.js';
 import { geminiWebChat } from './gemini-web.js';
 import { huggingChat } from './huggingchat.js';
@@ -76,7 +77,10 @@ export interface NodeAiClientOptions extends NodeChainConfig {
   onAnswer?: (provider: NodeProviderId) => void;
   /** Clock for the breaker and the stale-reply guard (tests). */
   now?: () => number;
+  /** The transport: any fetch-like function (for example a `GM_xmlhttpRequest` adapter). Default: global `fetch`. */
   fetch?: typeof fetch;
+  /** Where the client runs. It decides which providers can run (no Ollama in a Worker, no cookie providers in a page). Default `node`. */
+  runtime?: RuntimeName;
 }
 
 export interface NodeAiClient {
@@ -131,9 +135,15 @@ export function isNodeEnabled(id: NodeProviderId, config: NodeChainConfig): bool
 }
 
 /** Why a provider cannot run with this config, or `undefined` when it can. */
-export function nodeBlocker(id: NodeProviderId, config: NodeChainConfig): string | undefined {
+export function nodeBlocker(
+  id: NodeProviderId,
+  config: NodeChainConfig,
+  runtime: RuntimeName = 'node',
+): string | undefined {
   const info = nodeProviderInfo(id);
   if (info.protocol === 'unsupported') return info.disabled ?? 'not supported';
+  const blocked = runtimeBlocker(runtime, info);
+  if (blocked) return blocked;
   if (!isNodeEnabled(id, config)) {
     if (info.disabled) return info.disabled;
     if (info.credential === 'key') return `needs keys['${id}']`;
@@ -150,10 +160,10 @@ export function nodeBlocker(id: NodeProviderId, config: NodeChainConfig): string
 }
 
 /** Every provider with whether it would run now, for settings screens and `oz-ai --list`. */
-export function nodeProviderStatus(config: NodeChainConfig = {}): NodeProviderStatus[] {
+export function nodeProviderStatus(config: NodeChainConfig = {}, runtime: RuntimeName = 'node'): NodeProviderStatus[] {
   return normalizeNodeOrder(config.order).map((id) => {
     const info = nodeProviderInfo(id);
-    const reason = nodeBlocker(id, config);
+    const reason = nodeBlocker(id, config, runtime);
     return {
       id,
       label: info.label,
@@ -176,6 +186,7 @@ export function allowsNodePrivacy(id: NodeProviderId, privacy: Privacy = 'any'):
 export function createNodeAiClient(opts: NodeAiClientOptions = {}): NodeAiClient {
   const f = opts.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const now = opts.now ?? Date.now;
+  const runtime = opts.runtime ?? 'node';
   const breaker = new Breaker({ now });
   const seenIds = new SeenIds(64);
   const defaultRetries = clampRetries(opts.defaultRetries, DEFAULT_RETRIES);
@@ -301,7 +312,13 @@ export function createNodeAiClient(opts: NodeAiClientOptions = {}): NodeAiClient
             if (req.tools?.length) throw new Skip('the Anthropic tier has no tools');
             const res = await f(ANTHROPIC_URL, {
               method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION },
+              headers: {
+                'content-type': 'application/json',
+                'x-api-key': key,
+                'anthropic-version': ANTHROPIC_VERSION,
+                // Documented opt-in for calls that carry a browser or extension origin, with the user's own key.
+                ...(sendsBrowserOrigin(runtime) && { 'anthropic-dangerous-direct-browser-access': 'true' }),
+              },
               body: JSON.stringify(toAnthropicBody(req, modelFor(id) ?? 'claude-opus-5-5')),
               signal,
             });
@@ -359,7 +376,7 @@ export function createNodeAiClient(opts: NodeAiClientOptions = {}): NodeAiClient
     }
   };
 
-  const active = () => normalizeNodeOrder(config.order).filter((id) => !nodeBlocker(id, config));
+  const active = () => normalizeNodeOrder(config.order).filter((id) => !nodeBlocker(id, config, runtime));
 
   const timeoutFor = (id: NodeProviderId): number => {
     const custom = config.timeouts?.[id];

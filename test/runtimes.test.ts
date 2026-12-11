@@ -409,6 +409,26 @@ describe('extension entry', () => {
       delete g.location;
     }
   });
+
+  it.each([
+    ['no shareKeys field', {}],
+    ['shareKeys false', { shareKeys: false }],
+  ])('the oriz.in content-script bridge copies no keys with %s', async (_label, extra) => {
+    const { chrome, data } = fakeChrome();
+    const local = new MemoryStorage();
+    local.setItem(ORIZ_SETTINGS_KEY, JSON.stringify(orizRecord(extra)));
+    const g = globalThis as Record<string, unknown>;
+    g.localStorage = local;
+    g.location = { origin: 'https://oriz.in' };
+    try {
+      startOrizExtensionBridge({ chrome })();
+      await vi.waitFor(() => expect(data[ORIZ_SETTINGS_KEY]).toBeDefined());
+      expect((data[ORIZ_SETTINGS_KEY] as SharedSettings).keys).toEqual({});
+    } finally {
+      delete g.localStorage;
+      delete g.location;
+    }
+  });
 });
 
 describe('worker entry (Cloudflare Workers, Deno, Bun)', () => {

@@ -1,5 +1,5 @@
 // Builds the userscript IIFE (`dist/oz-ai.userscript.js`, global `ozAi`) and measures every entry as a minified,
-// gzipped bundle. Run: node scripts/bundles.ts [--iife] [--size]. `test/bundles.test.ts` checks the same budgets.
+// gzipped bundle. Run: node scripts/bundles.ts [--iife] [--size]. `test/runtimes.test.ts` checks the same budgets.
 
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';

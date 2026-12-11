@@ -1,6 +1,6 @@
 ---
 type: Reference
-description: Typecheck, test, build, lint and endpoint probe commands for oz-ai 2.0.0.
+description: Install, typecheck, lint, test, build and probe commands for oz-ai 4.0.0 (standalone npm repo).
 tags: [commands, build, test, probe]
 generated: { by: claude-code, at: 2026-12-11 }
 verified: 2026-12-11
@@ -12,14 +12,16 @@ sources:
 
 # Commands
 
-Run in `packages/ai` inside the `oriz-kit` pnpm workspace[^pkg].
+Run in the repo root. Since 4.0.0 the repo builds on its own with npm and `package-lock.json`[^pkg].
 
-| Job       | Command                                                                | Healthy output (tail)                       |
-| --------- | ---------------------------------------------------------------------- | ------------------------------------------- |
-| Typecheck | `pnpm typecheck`                                                       | `$ tsc -p tsconfig.json`, exit 0            |
-| Test      | `pnpm test`                                                            | `Test Files  3 passed (3)`                  |
-| Build     | `pnpm build`                                                           | `dist/` with index, react and helper files  |
-| Lint      | `../../node_modules/.bin/biome check --config-path=../../biome.json .` | `Checked N files ... No fixes applied.`     |
-| Probe     | `pnpm probe`                                                           | 9 endpoints with preflight/response CORS    |
+| Job        | Command              | Healthy output (tail)                              |
+| ---------- | -------------------- | -------------------------------------------------- |
+| Install    | `npm ci`             | `added N packages`                                 |
+| Typecheck  | `npm run typecheck`  | `tsc -p tsconfig.json`, exit 0                     |
+| Lint       | `npm run lint`       | `Checked N files ... No fixes applied.`            |
+| Test       | `npm test`           | `Test Files  5 passed (5)`                         |
+| Build      | `npm run build`      | `dist/` and `dist/node/` with `.js` and `.d.ts`    |
+| Live probe | `npm run probe:live` | A table of Node providers (network, not a test)    |
+| CORS probe | `npm run probe`      | Browser endpoints with preflight and response CORS |
 
 [^pkg]: `package.json`, updated 2026-12-11.

@@ -1,13 +1,32 @@
 ---
 type: Reference
-description: Decisions behind oz-ai 3.0.0: gpt4free plain-fetch tier with stale guard, GrexLabs, local Ollama, per-tier timeouts/retries and live CORS checks.
-tags: [decisions, providers, cors, gpt4free, ollama]
+description: Decisions behind oz-ai 3.0.0 and 4.0.0: gpt4free tiers with stale guard, the Node entry, keyless and cookie providers, exclusions and live probes.
+tags: [decisions, providers, cors, gpt4free, ollama, node, cli]
 generated: { by: claude-code, at: 2026-12-11 }
 verified: 2026-12-11
 stale_after: 2027-03-11
 ---
 
 # Decisions
+
+## 4.0.0: Node entry, CLI and standalone build (2026-12-11, owner form answers)
+
+- Owner choices: runtimes Browser and Node; reverse-engineered providers on by default; keyless gateways
+  (g4f.space, Pollinations, GrexLabs) first; publish as `@chirag127/oz-ai`.
+- The browser entry `.` keeps its 3.0.0 chain. Shared request and failover code moved to `src/chain.ts`.
+- New entry `./node` (`createNodeAiClient`) with `NODE_PROVIDERS` in `src/node/providers.ts`. Order: gateways,
+  then keyless providers that passed the probe (`kilo`, `ai-horde`, `g4f-crowllm`), then cookie providers
+  (`gemini-web`, `huggingchat`, on only when the user passes a cookie), then BYOK, then `ollama`, then disabled.
+- Live probe 2026-12-11 (plain Node fetch, nonce prompts): all 12 keyless Node providers answered fresh.
+  `g4f-ollama` (429), `g4f-auto` and `g4f-eaon` (HTML), `g4f-relayrouter` (403), `g4f-qwen` (404) and
+  `hf-space-command` (401) failed and are `group: 'disabled'`.
+- Excluded for safety or terms: Yqcloud (its backend tells third-party callers to stop), QuillBot and Teach
+  Anything (Cloudflare challenge on a plain fetch), Opera Aria (client impersonation), Cloudflare playground,
+  Perplexity web, ChatGPT web, DeepSeek web, Duck.ai (challenges, proof of work or impersonation).
+- The library never reads files or environment variables. Only the CLI reads `OZ_AI_*` variables.
+- The repo now builds standalone with npm, so it no longer depends on the oriz-kit workspace.
+- `.github/workflows/release.yml` publishes with npm trusted publishing and provenance, gated on the repo
+  variable `NPM_TRUSTED_PUBLISHING == 'true'`.
 
 ## Chain 3.0.0: gpt4free, GrexLabs, local Ollama and per-tier controls (2026-12-11, round 21 addenda 1 to 3)
 

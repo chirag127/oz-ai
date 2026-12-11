@@ -1,45 +1,46 @@
 # oz-ai agent instructions
 
-`@chirag127/oz-ai` (repo `chirag127/oz-ai`) is a strictly client-side MIT AI client in the OpenAI format.
-There is no server and no Worker router.
+`@chirag127/oz-ai` (repo `chirag127/oz-ai`) is an MIT AI client in the OpenAI format with no server of ours.
+Entry `.` is the browser chain. Entry `./node` is the Node chain and the `oz-ai` CLI.
 
-This repo is a git submodule at `oriz-kit/packages/ai`. It builds inside the oriz-kit pnpm workspace,
-with TypeScript, Vitest and Biome from the oriz-kit root. It has no lockfile of its own.
+Since 4.0.0 the repo builds on its own with npm (`package-lock.json`). It no longer needs the oriz-kit workspace.
 
-## Commands (run in `packages/ai`)
+## Commands (run in the repo root)
 
-| Job       | Command                                                                | Healthy output (tail)                     |
-| --------- | ---------------------------------------------------------------------- | ----------------------------------------- |
-| Typecheck | `pnpm typecheck`                                                       | `$ tsc -p tsconfig.json`, exit 0          |
-| Test      | `pnpm test`                                                            | `Test Files  3 passed (3)`                |
-| Build     | `pnpm build`                                                           | `dist/` has index, react, helpers `.js/.d.ts` |
-| Lint      | `../../node_modules/.bin/biome check --config-path=../../biome.json .` | `Checked N files ... No fixes applied.`   |
-| Probe     | `pnpm probe`                                                           | 9 endpoints with preflight/response CORS  |
-
-The root `biome check packages/ai` ignores this folder (it is a submodule), so run Biome from inside it.
+| Job       | Command              | Healthy output (tail)                         |
+| --------- | -------------------- | --------------------------------------------- |
+| Install   | `npm ci`             | `added N packages`                            |
+| Typecheck | `npm run typecheck`  | `tsc -p tsconfig.json`, exit 0                |
+| Lint      | `npm run lint`       | `Checked N files ... No fixes applied.`       |
+| Test      | `npm test`           | `Test Files  5 passed (5)`                    |
+| Build     | `npm run build`      | `dist/` and `dist/node/` with `.js` and `.d.ts` |
+| Live probe | `npm run probe:live` | A table of Node providers (network, not a test) |
+| CORS probe | `npm run probe`     | Browser endpoints with preflight and response CORS |
 
 ## Layout
 
-- `src/core.ts`: types, `OzAiError`, `ProviderError`, failover rules (`tripFor`, `Breaker`, `withTtfb`).
-- `src/providers.ts`: `PROVIDERS`, `DEFAULT_ORDER`, URLs, default models and notices.
-- `src/sse.ts`: OpenAI SSE/JSON, Anthropic Messages SSE/JSON and text-stream readers.
-- `src/client.ts`: `createAiClient`, `ChatStream`, `privacy: 'local'`, `withEnglish`, `AI_THIRD_PARTY_NOTICE`.
-- `src/chrome.ts`: `chromeTranslate`, `chromeSummarize`, `chromeDetectLanguage`, `chromeAiSupport`.
-- `src/ondevice.ts`: `createOnDevice` (MODNet, BiRefNet-lite, Whisper tiny, SmolVLM, Tesseract OCR), `downloadAdvice`.
-- `src/openrouter.ts`: OpenRouter OAuth PKCE `startOpenRouterConnect` and `finishOpenRouterConnect`.
-- `src/react.tsx`: `AiNotice`, `useChat`.
-- `scripts/probe-endpoints.ts` and `scripts/endpoints-baseline.json`: monthly endpoint CORS probe.
-- `.github/workflows/probe-endpoints.yml`: monthly GitHub Action that opens an issue on change.
-- `test/`: Vitest suites with mocked `fetch`. No network in tests.
+- `src/core.ts`: types, errors, failover rules, `Breaker`, `SeenIds`.
+- `src/chain.ts`: `ChatRequest`, `Privacy`, `post`, `failover`, `ChatStream`, `freshnessCheck` (shared by both entries).
+- `src/providers.ts`, `src/client.ts`: the browser catalog and `createAiClient`.
+- `src/node/providers.ts`: `NODE_PROVIDERS` (order, group, mayLog, termsNotice, timeouts, probe results).
+- `src/node/client.ts`: `createNodeAiClient`, `nodeBlocker`, `nodeProviderStatus`.
+- `src/node/gemini-web.ts`, `src/node/huggingchat.ts`: web-app providers that use the user's own pasted cookie.
+- `src/node/cli.ts`, `src/node/bin.ts`: the `oz-ai` CLI.
+- `scripts/probe.ts`: live Node probe. `scripts/probe-endpoints.ts`: monthly browser CORS probe.
+- `.github/workflows/release.yml`: npm trusted publishing, gated on the repo variable `NPM_TRUSTED_PUBLISHING`.
 
 ## Rules
 
-- Strictly client-side: no server or Worker router of our own.
-- Provider order defaults live in `src/providers.ts`; tier implementations live in `src/client.ts`.
-- Use only documented, legitimate requests. No reverse-engineered providers, no bot-check bypass, no spoofed headers.
-- Never log prompts or keys. No keys in code.
-- Never download an on-device model without a user tap, and never automatically on 2G or Data Saver.
+- No server or proxy of our own.
+- Only plain HTTPS requests. No CAPTCHA or Turnstile solving, no anti-bot or fingerprint evasion, no spoofed
+  user agents, no headless browsers, no cookie harvesting. Cookies and keys come only from the user's config.
+- The library never reads files or environment variables for keys. Only the CLI reads `OZ_AI_*` variables.
+- Every Node provider has a `termsNotice` and a `mayLog` flag. Providers that fail the probe stay in the
+  catalog as `group: 'disabled'` with a reason.
+- Keep the browser entry free of `node:` imports.
+- Never log prompts, keys or cookies. No keys in code.
 - Do not add runtime dependencies.
+- Tests never hit the network (mock `fetch`).
 - Never publish to npm from an agent session.
 - Bug fixes: add a failing test in `test/` first.
 

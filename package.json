@@ -1,48 +1,64 @@
 {
   "name": "@chirag127/oz-ai",
-  "version": "3.0.0",
-  "description": "Strictly client-side AI chain in the OpenAI format: gpt4free (g4f.space, plain fetch), Pollinations, GrexLabs, on-device (Chrome built-in AI, WebLLM, transformers.js, Tesseract.js), then the user's own keys (Gemini, OpenRouter, Groq, Cohere, Anthropic, custom). Opt-in AI Horde, LLM7, local Ollama, hidden Puter. No server.",
+  "version": "4.0.0",
+  "description": "One package that calls free LLMs directly, with no server or proxy of ours. Browser chain (gpt4free, Pollinations, GrexLabs, on-device Chrome AI and WebLLM, BYOK) and a Node chain that adds keyless gateways without CORS (Kilo, AI Horde), the user's own pasted cookies (Gemini web, HuggingChat) and many BYOK providers. OpenAI format, failover, stale-reply guard, CLI.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "author": "Chirag Singhal",
-  "homepage": "https://github.com/chirag127/oriz-kit/tree/main/packages/ai#readme",
+  "homepage": "https://oriz.in/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/chirag127/oriz-kit.git",
-    "directory": "packages/ai"
+    "url": "git+https://github.com/chirag127/oz-ai.git"
   },
   "bugs": {
-    "url": "https://github.com/chirag127/oriz-kit/issues"
+    "url": "https://github.com/chirag127/oz-ai/issues"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "engines": {
-    "node": ">=22.14.0"
+    "node": ">=20"
   },
   "keywords": [
     "ai",
     "llm",
     "chat",
+    "free-llm",
     "openai-compatible",
     "failover",
     "byok",
+    "no-server",
+    "cli",
+    "node",
+    "browser",
     "chrome-ai",
     "webllm",
     "on-device",
-    "oriz",
     "gpt4free",
-    "ollama"
+    "pollinations",
+    "ollama",
+    "oriz"
   ],
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "bin": {
+    "oz-ai": "./dist/node/bin.js"
+  },
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "node": "./dist/node/index.js",
+      "import": "./dist/node/index.js"
     },
     "./react": {
       "types": "./dist/react.d.ts",
@@ -59,14 +75,22 @@
     }
   },
   "scripts": {
-    "clean": "node ../../scripts/clean.ts dist",
-    "build": "pnpm clean && tsc -p tsconfig.build.json",
+    "clean": "node --input-type=module -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
     "test": "vitest run",
-    "probe": "node scripts/probe-endpoints.ts"
+    "probe": "node scripts/probe-endpoints.ts",
+    "probe:live": "npm run build && node scripts/probe.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "26.6.11",
     "@types/react": "19.3.3",
-    "react": "19.3.1"
+    "happy-dom": "21.0.4",
+    "react": "19.3.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   }
 }
